@@ -11,7 +11,7 @@ interface ExplorerControlsProps {
 }
 
 /**
- * The explorer's settings: a round gear button that opens a small panel with two checkboxes, "Colour by
+ * The explorer's settings: a preferences button that opens a small panel with two checkboxes, "Colour by
  * domain" and "Show trajectory". It closes on a click elsewhere, on Escape and on resize.
  */
 export default function ExplorerControls({ mode, onMode, domainColour, onDomainColour }: ExplorerControlsProps) {
@@ -53,13 +53,14 @@ export default function ExplorerControls({ mode, onMode, domainColour, onDomainC
       <button
         ref={button}
         type="button"
-        className="pe-settings-button rail-btn glass-panel"
+        className="pe-settings-button rail-btn"
         aria-label="View settings"
+        title="View settings"
         aria-expanded={open}
         aria-controls="pe-settings-panel"
         onClick={() => setOpen(!open)}
       >
-        <i className="ph-light ph-gear" />
+        <i className="ph-light ph-sliders-horizontal" aria-hidden="true" />
       </button>
       <div id="pe-settings-panel" className={"pe-settings-panel" + (open ? " is-open" : "")} inert={!open}>
         <label className="pe-settings-check">

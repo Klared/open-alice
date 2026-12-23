@@ -9,6 +9,7 @@
   padding: 6px;
 }
 
+/* The cog stands bare on the page, without the pill the view switcher has. */
 .panel-rail.rail-right {
   right: 24px;
 }

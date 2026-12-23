@@ -139,7 +139,7 @@ export default function Rail({ people }: RailProps) {
         )}
       </div>
 
-      <div className={"panel panel-rail rail-right glass-panel" + (hasConfig ? "" : " locked")}>
+      <div className={"panel panel-rail rail-right" + (hasConfig ? "" : " locked")}>
         <button
           ref={configBtnRef}
           type="button"

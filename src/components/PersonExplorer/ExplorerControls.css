@@ -17,8 +17,6 @@
 .pe-settings-button {
   width: 48px;
   height: 48px;
-  border-radius: 50%;
-  border: 1px solid var(--line-soft);
   cursor: pointer;
 }
 
@@ -34,7 +32,7 @@
   border: 1px solid var(--line-soft);
   border-radius: 10px;
   box-shadow: 0 5px 16px #1818160d;
-  /* it grows out of the gear button */
+  /* it grows out of the preferences button */
   opacity: 0;
   visibility: hidden;
   transform: translateX(26px) scale(0.1, 0.18);
