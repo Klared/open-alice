@@ -158,7 +158,7 @@ interface CityGroup {
   members: UniNode[];
 }
 
-// Near-white "faded out" fill for a pie slice's non-hovered siblings in the
+// Near-white "faded out" fill for a domain segment's non-hovered siblings in the
 // aid panel — close to --paper-deep so it reads as receding into the page
 // rather than just dimming.
 const PANEL_DIM_FILL = "#e6e5de";
@@ -183,66 +183,28 @@ function sizeMetricValue(agg: GeoAggregate, metric: GeoSizeMetric): number {
   }
 }
 
-/** One node's glyph: a domain-share pie (computing/communication/sensing),
- * or a flat grey circle when none of its members have domain shares yet.
- * Two distinct modes, switched on whether `highlight` is passed at all:
- * - `highlight` omitted (map usage): plain `colors[k]` fill always — the
- *   map's own achromatic GEO_SHADES by default (deliberately quiet, see
- *   DOMAIN_SHADES's own comment).
- * - `highlight` passed, even as null (aid-panel usage): every slice stays
- *   `colors[k]` (grayscale via DOMAIN_SHADES) at rest and when it's itself
- *   the hovered one; once a domain section is hovered, only the OTHER
- *   slices crossfade to PANEL_DIM_FILL — set via `style` (not the `fill`
- *   attribute) so the CSS transition below actually animates it instead of
- *   snapping. */
+/** One map node's glyph: a domain-share pie (computing/communication/sensing)
+ * in `colors` — the map's own achromatic GEO_SHADES by default (deliberately
+ * quiet, see DOMAIN_SHADES's own comment) — or a flat grey circle when none of
+ * its members have domain shares yet. */
 function PieGlyph({
   r,
   agg,
-  highlight,
   colors = DOMAIN_SHADES,
-  slicesKey = "slices",
-  onSliceHover,
-  onSliceLeave,
-  onSliceSelect,
 }: {
   r: number;
   agg: GeoAggregate;
-  highlight?: keyof DomainShares | null;
   colors?: Record<keyof DomainShares, string>;
-  /** Which per-domain breakdown to draw from — `slices` (papers, the map's
-   * own default) or `citationSlices` (aid-panel overview when Geo is sized
-   * by citations). */
-  slicesKey?: "slices" | "citationSlices" | "peopleSlices";
-  /** Only wired up for the aid panel's own overview pie — hovering a slice
-   * there should trigger the exact same highlight as hovering its row below
-   * (see the aid-domain list). The map's per-country/university glyphs never
-   * pass these, so their slices stay non-interactive. */
-  onSliceHover?: (k: keyof DomainShares) => void;
-  onSliceLeave?: () => void;
-  /** Clicking a slice picks that domain (Nordics overview panel). */
-  onSliceSelect?: (k: keyof DomainShares) => void;
 }) {
-  const slices = agg[slicesKey];
-  const total = DOMAIN_ORDER.reduce((s, k) => s + slices[k], 0);
+  const total = DOMAIN_ORDER.reduce((s, k) => s + agg.slices[k], 0);
   if (total <= 0) return <circle r={r} className="geo-pie-fallback" />;
   const arcGen = d3Arc<{ value: number }>().innerRadius(0).outerRadius(r);
-  const arcs = pie(DOMAIN_ORDER.map((k) => slices[k]));
+  const arcs = pie(DOMAIN_ORDER.map((k) => agg.slices[k]));
   return (
     <>
       {arcs.map((a, i) => {
         const k = DOMAIN_ORDER[i];
-        const fill = highlight == null ? colors[k] : highlight === k ? DOMAIN_COLORS_VIVID[k] : PANEL_DIM_FILL;
-        return (
-          <path
-            key={k}
-            d={arcGen(a) ?? undefined}
-            className={highlight !== undefined ? "pie-slice-transition" : undefined}
-            style={{ fill, cursor: onSliceSelect || onSliceHover ? "pointer" : undefined }}
-            onMouseEnter={onSliceHover ? () => onSliceHover(k) : undefined}
-            onMouseLeave={onSliceLeave}
-            onClick={onSliceSelect ? () => onSliceSelect(k) : undefined}
-          />
-        );
+        return <path key={k} d={arcGen(a) ?? undefined} style={{ fill: colors[k] }} />;
       })}
     </>
   );
@@ -250,12 +212,12 @@ function PieGlyph({
 
 /**
  * The scope's domain mix at the top of the scope panel: one line naming what
- * the places are compared by and its total, and the pie. Pointing at a slice
- * resizes every node on the map by its amount in that domain; clicking keeps
- * it, and the panel ranks the places by it. The ring round the pie goes back
- * to all domains.
+ * the places are compared by and its total, and a line split by domain.
+ * Pointing at a segment resizes every node on the map by its amount in that
+ * domain; clicking keeps it, and the panel ranks the places by it. The frame
+ * round the line goes back to all domains.
  */
-function DomainPie({
+function DomainLine({
   agg,
   slicesKey,
   metric,
@@ -272,56 +234,68 @@ function DomainPie({
   onHighlight: (k: keyof DomainShares | null) => void;
   onSelect: (k: keyof DomainShares | null) => void;
 }) {
-  const [ringActive, setRingActive] = useState(false);
+  const [frameActive, setFrameActive] = useState(false);
   const toggle = (k: keyof DomainShares) => onSelect(selected === k ? null : k);
   const value = selected ? agg[slicesKey][selected] : agg[metric];
+  const slices = agg[slicesKey];
   return (
-    <div className="geo-domain-pie">
-      <div className="geo-domain-pie-line">
+    <div className="geo-domain-mix">
+      <div className="geo-domain-mix-line">
         <span>{selected ? DOMAIN_LABELS[selected] : "All domains"}</span>
         <span>
           <AnimatedNumber value={value} /> {metric}
         </span>
       </div>
-      <svg width={124} height={124} viewBox="-62 -62 124 124" className="geo-domain-pie-svg">
-        <PieGlyph
-          r={50}
-          agg={agg}
-          slicesKey={slicesKey}
-          highlight={highlight}
-          colors={DOMAIN_COLORS_VIVID}
-          onSliceHover={onHighlight}
-          onSliceLeave={() => onHighlight(null)}
-          onSliceSelect={toggle}
-        />
-        <g
-          className="study-pie-all"
-          role="button"
-          tabIndex={0}
-          aria-label="All domains"
-          aria-pressed={selected == null}
-          data-active={ringActive || undefined}
-          onMouseEnter={() => {
-            setRingActive(true);
-            onHighlight(null);
-          }}
-          onMouseLeave={() => setRingActive(false)}
-          onFocus={() => setRingActive(true)}
-          onBlur={() => setRingActive(false)}
-          onClick={() => onSelect(null)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              onSelect(null);
-            }
-          }}
-        >
-          <circle className="study-pie-all-hit" r={59} />
-          <circle className="study-pie-all-line" r={57} />
-          <circle className="study-pie-all-sweep" r={57} pathLength={100} aria-hidden="true" />
-        </g>
-      </svg>
-      {/* The slices are pointer targets only; these give the same choice to the keyboard. */}
+      <div className="geo-domain-bar">
+        <svg className="geo-domain-bar-frame">
+          <g
+            className="geo-domain-all"
+            role="button"
+            tabIndex={0}
+            aria-label="All domains"
+            aria-pressed={selected == null}
+            data-active={frameActive || undefined}
+            onMouseEnter={() => {
+              setFrameActive(true);
+              onHighlight(null);
+            }}
+            onMouseLeave={() => setFrameActive(false)}
+            onFocus={() => setFrameActive(true)}
+            onBlur={() => setFrameActive(false)}
+            onClick={() => onSelect(null)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onSelect(null);
+              }
+            }}
+          >
+            <rect className="geo-domain-all-hit" width="100%" height="100%" rx={15} />
+            <rect className="geo-domain-all-line" width="100%" height="100%" rx={15} />
+            <rect className="geo-domain-all-sweep" width="100%" height="100%" rx={15} pathLength={100} aria-hidden="true" />
+          </g>
+        </svg>
+        <div className="geo-domain-segments" aria-hidden="true">
+          {DOMAIN_ORDER.some((k) => slices[k] > 0) ? (
+            DOMAIN_ORDER.map((k) => (
+              <div
+                key={k}
+                className="geo-domain-segment"
+                data-domain={k}
+                style={{ flexGrow: slices[k] }}
+                onMouseEnter={() => onHighlight(k)}
+                onMouseLeave={() => onHighlight(null)}
+                onClick={() => toggle(k)}
+              >
+                <span style={{ background: highlight == null || highlight === k ? DOMAIN_COLORS_VIVID[k] : PANEL_DIM_FILL }} />
+              </div>
+            ))
+          ) : (
+            <div className="geo-domain-segments-empty" />
+          )}
+        </div>
+      </div>
+      {/* The segments are pointer targets only; these give the same choice to the keyboard. */}
       <div className="visually-hidden" role="group" aria-label="Compare by domain">
         {DOMAIN_ORDER.map((k) => (
           <button
@@ -1035,7 +1009,7 @@ export default function GeoView({ people, paperCounts }: GeoViewProps) {
 
       {panelAgg && (
         <PanelHeaderSlot>
-          <DomainPie
+          <DomainLine
             agg={panelAgg}
             slicesKey={panelSlicesKey}
             metric={geoSizeMetric}
