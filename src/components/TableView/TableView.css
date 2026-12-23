@@ -107,6 +107,8 @@
   transition: opacity 0.18s ease;
 }
 
+/* A chosen domain keeps its name, so the filter never rests on colour alone. */
+.domain-strip button[aria-pressed="true"] .domain-strip-name,
 .domain-strip button:hover .domain-strip-name,
 .domain-strip button:focus-visible .domain-strip-name {
   opacity: 1;
