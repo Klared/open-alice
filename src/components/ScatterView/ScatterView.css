@@ -187,6 +187,11 @@
     height 0.5s ease;
 }
 
+/* While the boxes turn, every frame places them. */
+.agg-boxplot[data-turning] .box-rect {
+  transition: none;
+}
+
 /* Each box's rotate control, turning rows into columns and back. Unseen until
    its box is hovered or focused, but it still takes the pointer, so a box too
    thin to hit can be found through it. */

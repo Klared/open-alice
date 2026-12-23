@@ -191,3 +191,38 @@ export function boxGeom(
     outliers: outliers.map((v) => ({ x: cx, y: yScale(v) })),
   };
 }
+
+/** A box on its way between rows and columns, in the frame that turns with it. */
+export interface TurningBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  median: number; // x of the median line, which spans the box's height
+}
+
+/**
+ * Rows turning into columns. The whole plot is drawn rotated by 90 degrees x `t`
+ * clockwise about (cx, cy); these are the boxes inside that turning frame, eased
+ * from the rows (t = 0) to the columns as seen from it (t = 1). A clockwise
+ * quarter turn takes the bottom row to the left, so rows and columns pair up in
+ * bin order, and where there are more of one, neighbours split from (or merge
+ * into) the same box.
+ */
+export function boxTurn(rows: BoxGeom[], columns: BoxGeom[], cx: number, cy: number, t: number): TurningBox[] {
+  if (!rows.length || !columns.length) return [];
+  const count = Math.max(rows.length, columns.length);
+  const pick = (list: BoxGeom[], i: number) => list[count === 1 ? 0 : Math.round((i * (list.length - 1)) / (count - 1))];
+  const mix = (a: number, b: number) => a + (b - a) * t;
+  return Array.from({ length: count }, (_, i) => {
+    const row = pick(rows, i);
+    const column = pick(columns, i);
+    return {
+      x: mix(row.rectX, cx + column.rectY - cy),
+      y: mix(row.rectY, cy - (column.rectX + column.rectW - cx)),
+      w: mix(row.rectW, column.rectH),
+      h: mix(row.rectH, column.rectW),
+      median: mix(row.medianX1, cx + column.medianY1 - cy),
+    };
+  });
+}

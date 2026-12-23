@@ -38,9 +38,10 @@ import {
   TRI,
   type DomainKey,
 } from "../../lib/ternary";
-import { BOX_ROWS, BOX_COLS, computeBoxBins, boxGeom } from "../../lib/boxplot";
+import { BOX_ROWS, BOX_COLS, computeBoxBins } from "../../lib/boxplot";
 import { hexRadius, hexbinCells, hexagonPath, hexAlpha, cssRgbToTuple } from "../../lib/hexbin";
 import Tooltip from "../Tooltip/Tooltip";
+import BoxPlotLayer from "./BoxPlotLayer";
 import "./ScatterView.css";
 
 interface ScatterViewProps {
@@ -283,19 +284,18 @@ export default function ScatterView({ dataset, people, patentLinks, collaboratio
     };
   }, [people]);
 
-  // ---- Box plots: Axes over a whole region.
+  // ---- Box plots: Axes over a whole region. Both ways round are kept, since
+  // turning them eases from one to the other.
   const boxplotActive = representation === "boxplot";
   const boxBins = useMemo(() => {
     if (!boxplotActive) return null;
-    const horiz = state.boxOrient === "h";
-    const binCount = horiz ? BOX_ROWS : BOX_COLS;
-    const scale = horiz ? yScale : xScale;
-    const dom = scale.domain();
-    const binDomain: [number, number] = [dom[0], dom[1]];
-    const binValueOf = horiz ? (p: Person) => p.y : (p: Person) => p.x;
-    const summaryValueOf = horiz ? (p: Person) => p.x : (p: Person) => p.y;
-    return computeBoxBins(population, binValueOf, summaryValueOf, binDomain, binCount);
-  }, [boxplotActive, state.boxOrient, population, xScale, yScale]);
+    const [x0, x1] = xScale.domain();
+    const [y0, y1] = yScale.domain();
+    return {
+      rows: computeBoxBins(population, (p) => p.y, (p) => p.x, [y0, y1], BOX_ROWS),
+      columns: computeBoxBins(population, (p) => p.x, (p) => p.y, [x0, x1], BOX_COLS),
+    };
+  }, [boxplotActive, population, xScale, yScale]);
 
   // ---- Hex density: Domains over a whole region. Bins every person's
   // projected position, so it follows the ternary projection.
@@ -646,18 +646,8 @@ export default function ScatterView({ dataset, people, patentLinks, collaboratio
     [people, leavingPeople, datasetOrder],
   );
 
-  // ---- Box orientation: each box carries a control that turns the bins the
-  // other way (rows <-> columns). The boxes remount when they turn, so a flip
-  // made from the keyboard hands the focus to the box now in that place.
-  const refocusBox = useRef<number | null>(null);
-  const flippedAt = useRef(-Infinity); // when a control was last clicked, in event time
-  const toggleBoxOrient = () => dispatch({ type: "SET_BOX_ORIENT", orient: state.boxOrient === "h" ? "v" : "h" });
-  useLayoutEffect(() => {
-    if (refocusBox.current == null) return;
-    const flips = svgRef.current?.querySelectorAll<SVGGElement>(".box-flip");
-    if (flips?.length) flips[Math.min(refocusBox.current, flips.length - 1)].focus();
-    refocusBox.current = null;
-  }, [state.boxOrient]);
+  // ---- Box orientation: when the boxes' own control last turned them, in event time.
+  const rotatedAt = useRef(-Infinity);
 
   // ---- d3-zoom, attached imperatively; transform mirrored into React state
   useEffect(() => {
@@ -668,7 +658,7 @@ export default function ScatterView({ dataset, people, patentLinks, collaboratio
       // the first click of a double-click, so the second can land on the plot: that one is told by time.
       .filter((event) => {
         if (event.type === "wheel") return !event.button;
-        if (event.type === "dblclick" && event.timeStamp - flippedAt.current < 600) return false;
+        if (event.type === "dblclick" && event.timeStamp - rotatedAt.current < 600) return false;
         return !event.ctrlKey && !event.button && !(event.target as Element).closest(".box-flip");
       })
       .on("zoom", (event) => setTransform(event.transform));
@@ -928,66 +918,18 @@ export default function ScatterView({ dataset, people, patentLinks, collaboratio
           )}
 
           {boxBins && (
-            <g className="agg-boxplot">
-              {boxBins.map((bin) => {
-                if (!bin) return null;
-                const g = boxGeom(bin, state.boxOrient === "h", xScale, yScale);
-                const k = transform.k;
-                const flipLabel = state.boxOrient === "h" ? "Rotate box plot to vertical" : "Rotate box plot to horizontal";
-                // In the top right corner, or centred on a box too small to hold it.
-                const flipX = g.rectX + Math.max(g.rectW - 26 / k, (g.rectW - 24 / k) / 2);
-                const flipY = g.rectY + Math.min(2 / k, (g.rectH - 24 / k) / 2);
-                return (
-                  <g
-                    key={`${state.boxOrient}-${bin.index}`}
-                    className="box"
-                    role="group"
-                    aria-label={`Box ${bin.index + 1}`}
-                  >
-                    <line className="box-whisker" x1={g.whiskerLoX1} y1={g.whiskerLoY1} x2={g.whiskerLoX2} y2={g.whiskerLoY2} strokeWidth={1 / transform.k} />
-                    <line className="box-whisker" x1={g.whiskerHiX1} y1={g.whiskerHiY1} x2={g.whiskerHiX2} y2={g.whiskerHiY2} strokeWidth={1 / transform.k} />
-                    <line className="box-whisker" x1={g.capLoX1} y1={g.capLoY1} x2={g.capLoX2} y2={g.capLoY2} strokeWidth={1 / transform.k} />
-                    <line className="box-whisker" x1={g.capHiX1} y1={g.capHiY1} x2={g.capHiX2} y2={g.capHiY2} strokeWidth={1 / transform.k} />
-                    <rect className="box-rect" x={g.rectX} y={g.rectY} width={g.rectW} height={g.rectH} rx={3} strokeWidth={1 / transform.k} />
-                    <line className="box-median" x1={g.medianX1} y1={g.medianY1} x2={g.medianX2} y2={g.medianY2} strokeWidth={2 / transform.k} />
-                    {g.outliers.map((o, i) => (
-                      <circle key={i} className="box-outlier" cx={o.x} cy={o.y} r={2.2 / transform.k} />
-                    ))}
-                    <g
-                      className="box-flip"
-                      role="button"
-                      tabIndex={0}
-                      aria-label={flipLabel}
-                      transform={`translate(${flipX},${flipY}) scale(${1 / k})`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        flippedAt.current = e.timeStamp;
-                        toggleBoxOrient();
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key !== "Enter" && e.key !== " ") return;
-                        e.preventDefault();
-                        e.stopPropagation();
-                        const flips = svgRef.current?.querySelectorAll(".box-flip") ?? [];
-                        refocusBox.current = [...flips].indexOf(e.currentTarget);
-                        toggleBoxOrient();
-                      }}
-                    >
-                      <title>{flipLabel}</title>
-                      <rect className="box-flip-plate" width="24" height="24" rx="4" />
-                      <path
-                        d="M18.5 4v4.5H14M18.5 8.5a7.4 7.4 0 1 0 0 7"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.25"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </g>
-                  </g>
-                );
-              })}
-            </g>
+            <BoxPlotLayer
+              rows={boxBins.rows}
+              columns={boxBins.columns}
+              orient={state.boxOrient}
+              xScale={xScale}
+              yScale={yScale}
+              zoom={transform.k}
+              onRotate={(at) => {
+                rotatedAt.current = at;
+                dispatch({ type: "SET_BOX_ORIENT", orient: state.boxOrient === "h" ? "v" : "h" });
+              }}
+            />
           )}
 
           {hexLayer && (
