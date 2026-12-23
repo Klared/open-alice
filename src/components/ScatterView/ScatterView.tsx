@@ -650,6 +650,7 @@ export default function ScatterView({ dataset, people, patentLinks, collaboratio
   // other way (rows <-> columns). The boxes remount when they turn, so a flip
   // made from the keyboard hands the focus to the box now in that place.
   const refocusBox = useRef<number | null>(null);
+  const flippedAt = useRef(-Infinity); // when a control was last clicked, in event time
   const toggleBoxOrient = () => dispatch({ type: "SET_BOX_ORIENT", orient: state.boxOrient === "h" ? "v" : "h" });
   useLayoutEffect(() => {
     if (refocusBox.current == null) return;
@@ -663,13 +664,13 @@ export default function ScatterView({ dataset, people, patentLinks, collaboratio
     if (!svgRef.current) return;
     const z = d3zoom<SVGSVGElement, unknown>()
       .scaleExtent([0.6, 14])
-      // d3's own filter, except that pressing a box's rotate control never pans or zooms
-      .filter(
-        (event) =>
-          (!event.ctrlKey || event.type === "wheel") &&
-          !event.button &&
-          (event.type === "wheel" || !(event.target as Element).closest(".box-flip")),
-      )
+      // d3's own filter, except that using a box's rotate control never pans or zooms. The boxes move on
+      // the first click of a double-click, so the second can land on the plot: that one is told by time.
+      .filter((event) => {
+        if (event.type === "wheel") return !event.button;
+        if (event.type === "dblclick" && event.timeStamp - flippedAt.current < 600) return false;
+        return !event.ctrlKey && !event.button && !(event.target as Element).closest(".box-flip");
+      })
       .on("zoom", (event) => setTransform(event.transform));
     zoomRef.current = z;
     const sel = select(svgRef.current);
@@ -960,6 +961,7 @@ export default function ScatterView({ dataset, people, patentLinks, collaboratio
                       transform={`translate(${flipX},${flipY}) scale(${1 / k})`}
                       onClick={(e) => {
                         e.stopPropagation();
+                        flippedAt.current = e.timeStamp;
                         toggleBoxOrient();
                       }}
                       onKeyDown={(e) => {
@@ -974,7 +976,7 @@ export default function ScatterView({ dataset, people, patentLinks, collaboratio
                       <title>{flipLabel}</title>
                       <rect className="box-flip-plate" width="24" height="24" rx="4" />
                       <path
-                        d="M18 9a6.5 6.5 0 0 0-11-2M18 4v5h-5M6 15a6.5 6.5 0 0 0 11 2M6 20v-5h5"
+                        d="M18.5 4v4.5H14M18.5 8.5a7.4 7.4 0 1 0 0 7"
                         fill="none"
                         stroke="currentColor"
                         strokeWidth="1.25"
