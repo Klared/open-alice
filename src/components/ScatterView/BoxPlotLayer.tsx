@@ -6,9 +6,9 @@ import { boxGeom, boxTurnAt, pairBoxTurns, type BoxBin, type BoxGeom } from "../
 // The boxes turn one after another. Each eases out of its place and into the
 // new one, and the run as a whole does the same: the first and last boxes set
 // off further apart than those in the middle.
-const BOX_MS = 320;
-const GAP_ENDS_MS = 240; // between two starts, towards either end of the run
-const GAP_DIP_MS = 130; // how much closer they are in the middle
+const BOX_MS = 220;
+const GAP_ENDS_MS = 160; // between two starts, towards either end of the run
+const GAP_DIP_MS = 85; // how much closer they are in the middle
 
 const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (2 - 2 * t) ** 3 / 2);
 
