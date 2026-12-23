@@ -199,7 +199,9 @@
   opacity: 0;
   cursor: pointer;
   color: var(--ink-faint);
-  transition: opacity 0.16s;
+  transition:
+    opacity 0.25s ease-in-out,
+    color 0.25s ease-in-out;
 }
 
 .box:hover .box-flip,
@@ -213,13 +215,28 @@
   }
 }
 
+/* A round ground behind the arrows, which swells and darkens under the pointer. */
 .box-flip-plate {
   fill: var(--paper);
   fill-opacity: 0.92;
+  transform: scale(0.75);
+  transform-origin: 12px 12px;
+  transition:
+    transform 0.25s ease-in-out,
+    fill 0.25s ease-in-out;
+}
+
+.box-flip:hover {
+  color: var(--ink);
+}
+
+.box-flip:hover .box-flip-plate,
+.box-flip:focus-visible .box-flip-plate {
+  transform: scale(1);
 }
 
 .box-flip:hover .box-flip-plate {
-  fill: var(--line);
+  fill: var(--line-soft);
   fill-opacity: 1;
 }
 
@@ -395,6 +412,7 @@
   .tri-chrome,
   .box-rect,
   .box-flip,
+  .box-flip-plate,
   .point.filtered,
   .agg-patents[data-retracting] .pat {
     transition: none;

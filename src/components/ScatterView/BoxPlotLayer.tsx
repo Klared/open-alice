@@ -132,8 +132,8 @@ export default function BoxPlotLayer({ rows, columns, orient, xScale, yScale, zo
     <g className="agg-boxplot" ref={layerRef}>
       {(horiz ? rowGeoms : columnGeoms).map(({ index, g }, i) => {
         // In the top right corner, or centred on a box too small to hold it.
-        const controlX = g.rectX + Math.max(g.rectW - 26 / k, (g.rectW - 24 / k) / 2);
-        const controlY = g.rectY + Math.min(2 / k, (g.rectH - 24 / k) / 2);
+        const controlX = g.rectX + Math.max(g.rectW - 31 / k, (g.rectW - 24 / k) / 2);
+        const controlY = g.rectY + Math.min(7 / k, (g.rectH - 24 / k) / 2);
         return (
           <g key={`${horiz ? "h" : "v"}-${index}`} className="box" role="group" aria-label={`Box ${index + 1}`}>
             <line className="box-whisker" x1={g.whiskerLoX1} y1={g.whiskerLoY1} x2={g.whiskerLoX2} y2={g.whiskerLoY2} strokeWidth={1 / k} />
@@ -162,7 +162,7 @@ export default function BoxPlotLayer({ rows, columns, orient, xScale, yScale, zo
               }}
             >
               <title>{label}</title>
-              <rect className="box-flip-plate" width="24" height="24" rx="4" />
+              <circle className="box-flip-plate" cx="12" cy="12" r="16" />
               {/* The arrows run the way the boxes will turn. */}
               <path
                 d={
