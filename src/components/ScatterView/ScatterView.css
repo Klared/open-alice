@@ -184,46 +184,47 @@
     x 0.5s ease,
     y 0.5s ease,
     width 0.5s ease,
-    height 0.5s ease,
-    stroke 0.15s ease;
+    height 0.5s ease;
 }
 
-.box {
+/* Each box's rotate control, turning rows into columns and back. Unseen until
+   its box is hovered or focused, but it still takes the pointer, so a box too
+   thin to hit can be found through it. */
+.box-flip {
+  opacity: 0;
   cursor: pointer;
+  color: var(--ink-faint);
+  transition: opacity 0.16s;
+}
+
+.box:hover .box-flip,
+.box:focus-within .box-flip {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .box-flip {
+    opacity: 1;
+  }
+}
+
+.box-flip-plate {
+  fill: var(--paper);
+  fill-opacity: 0.92;
+}
+
+.box-flip:hover .box-flip-plate {
+  fill: var(--line);
+  fill-opacity: 1;
+}
+
+.box-flip:focus-visible {
   outline: none;
 }
 
-.box[data-active] .box-rect {
-  stroke: var(--ink-dim);
-}
-
-.box:focus-visible .box-rect {
+.box-flip:focus-visible .box-flip-plate {
   stroke: var(--thinker);
-  stroke-width: 2;
-}
-
-/* Offered while a box is hovered or focused: turns rows into columns and back. */
-.box-orient {
-  position: absolute;
-  z-index: 15;
-  transform: translate(-100%, calc(-100% - 6px));
-  appearance: none;
-  border: 0;
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: var(--ink);
-  color: var(--paper);
-  font-family: var(--sans);
-  font-size: 11px;
-  white-space: nowrap;
-  cursor: pointer;
-  animation: box-orient-in 0.15s ease-out;
-}
-
-@keyframes box-orient-in {
-  from {
-    opacity: 0;
-  }
+  stroke-width: 1;
 }
 
 .box-median {
@@ -388,6 +389,7 @@
   .pole-tri,
   .tri-chrome,
   .box-rect,
+  .box-flip,
   .point.filtered,
   .agg-patents[data-retracting] .pat {
     transition: none;

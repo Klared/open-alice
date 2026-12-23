@@ -646,29 +646,30 @@ export default function ScatterView({ dataset, people, patentLinks, collaboratio
     [people, leavingPeople, datasetOrder],
   );
 
-  // ---- Box orientation: hovering or focusing a box offers a control that
-  // turns the bins the other way (rows <-> columns).
-  const [boxControl, setBoxControl] = useState<number | null>(null);
-  const boxControlTimer = useRef(0);
-  const showBoxControl = (index: number) => {
-    window.clearTimeout(boxControlTimer.current);
-    setBoxControl(index);
-  };
-  const hideBoxControlSoon = () => {
-    window.clearTimeout(boxControlTimer.current);
-    boxControlTimer.current = window.setTimeout(() => setBoxControl(null), 220);
-  };
-  useEffect(() => () => window.clearTimeout(boxControlTimer.current), []);
+  // ---- Box orientation: each box carries a control that turns the bins the
+  // other way (rows <-> columns). The boxes remount when they turn, so a flip
+  // made from the keyboard hands the focus to the box now in that place.
+  const refocusBox = useRef<number | null>(null);
   const toggleBoxOrient = () => dispatch({ type: "SET_BOX_ORIENT", orient: state.boxOrient === "h" ? "v" : "h" });
-  useEffect(() => {
-    if (!boxplotActive) setBoxControl(null);
-  }, [boxplotActive]);
+  useLayoutEffect(() => {
+    if (refocusBox.current == null) return;
+    const flips = svgRef.current?.querySelectorAll<SVGGElement>(".box-flip");
+    if (flips?.length) flips[Math.min(refocusBox.current, flips.length - 1)].focus();
+    refocusBox.current = null;
+  }, [state.boxOrient]);
 
   // ---- d3-zoom, attached imperatively; transform mirrored into React state
   useEffect(() => {
     if (!svgRef.current) return;
     const z = d3zoom<SVGSVGElement, unknown>()
       .scaleExtent([0.6, 14])
+      // d3's own filter, except that pressing a box's rotate control never pans or zooms
+      .filter(
+        (event) =>
+          (!event.ctrlKey || event.type === "wheel") &&
+          !event.button &&
+          (event.type === "wheel" || !(event.target as Element).closest(".box-flip")),
+      )
       .on("zoom", (event) => setTransform(event.transform));
     zoomRef.current = z;
     const sel = select(svgRef.current);
@@ -732,15 +733,6 @@ export default function ScatterView({ dataset, people, patentLinks, collaboratio
       pinAndZoom(p);
     },
   });
-
-  const boxControlGeom = (() => {
-    if (boxControl == null || !boxBins) return null;
-    const bin = boxBins[boxControl];
-    if (!bin) return null;
-    const g = boxGeom(bin, state.boxOrient === "h", xScale, yScale);
-    const [x, y] = transform.apply([g.rectX + g.rectW, g.rectY]);
-    return { x, y };
-  })();
 
   return (
     <div className="scatter-view" ref={containerRef} data-representation={representation}>
@@ -939,24 +931,17 @@ export default function ScatterView({ dataset, people, patentLinks, collaboratio
               {boxBins.map((bin) => {
                 if (!bin) return null;
                 const g = boxGeom(bin, state.boxOrient === "h", xScale, yScale);
+                const k = transform.k;
+                const flipLabel = state.boxOrient === "h" ? "Rotate box plot to vertical" : "Rotate box plot to horizontal";
+                // In the top right corner, or centred on a box too small to hold it.
+                const flipX = g.rectX + Math.max(g.rectW - 26 / k, (g.rectW - 24 / k) / 2);
+                const flipY = g.rectY + Math.min(2 / k, (g.rectH - 24 / k) / 2);
                 return (
                   <g
                     key={`${state.boxOrient}-${bin.index}`}
                     className="box"
-                    data-active={boxControl === bin.index || undefined}
-                    tabIndex={0}
                     role="group"
-                    aria-label={`Box ${bin.index + 1}. Press Enter to turn the boxes ${state.boxOrient === "h" ? "into columns" : "into rows"}.`}
-                    onMouseEnter={() => showBoxControl(bin.index)}
-                    onMouseLeave={hideBoxControlSoon}
-                    onFocus={() => showBoxControl(bin.index)}
-                    onBlur={hideBoxControlSoon}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        toggleBoxOrient();
-                      }
-                    }}
+                    aria-label={`Box ${bin.index + 1}`}
                   >
                     <line className="box-whisker" x1={g.whiskerLoX1} y1={g.whiskerLoY1} x2={g.whiskerLoX2} y2={g.whiskerLoY2} strokeWidth={1 / transform.k} />
                     <line className="box-whisker" x1={g.whiskerHiX1} y1={g.whiskerHiY1} x2={g.whiskerHiX2} y2={g.whiskerHiY2} strokeWidth={1 / transform.k} />
@@ -967,6 +952,36 @@ export default function ScatterView({ dataset, people, patentLinks, collaboratio
                     {g.outliers.map((o, i) => (
                       <circle key={i} className="box-outlier" cx={o.x} cy={o.y} r={2.2 / transform.k} />
                     ))}
+                    <g
+                      className="box-flip"
+                      role="button"
+                      tabIndex={0}
+                      aria-label={flipLabel}
+                      transform={`translate(${flipX},${flipY}) scale(${1 / k})`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleBoxOrient();
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key !== "Enter" && e.key !== " ") return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const flips = svgRef.current?.querySelectorAll(".box-flip") ?? [];
+                        refocusBox.current = [...flips].indexOf(e.currentTarget);
+                        toggleBoxOrient();
+                      }}
+                    >
+                      <title>{flipLabel}</title>
+                      <rect className="box-flip-plate" width="24" height="24" rx="4" />
+                      <path
+                        d="M18 9a6.5 6.5 0 0 0-11-2M18 4v5h-5M6 15a6.5 6.5 0 0 0 11 2M6 20v-5h5"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.25"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </g>
                   </g>
                 );
               })}
@@ -990,20 +1005,6 @@ export default function ScatterView({ dataset, people, patentLinks, collaboratio
           )}
         </g>
       </svg>
-
-      {boxControlGeom && (
-        <button
-          type="button"
-          className="box-orient"
-          style={{ left: boxControlGeom.x, top: boxControlGeom.y }}
-          onMouseEnter={() => window.clearTimeout(boxControlTimer.current)}
-          onMouseLeave={hideBoxControlSoon}
-          onClick={toggleBoxOrient}
-          tabIndex={-1}
-        >
-          {state.boxOrient === "h" ? "Turn into columns" : "Turn into rows"}
-        </button>
-      )}
 
       {state.mapMode === "cartesian" && (
         <div className="pole-labels" style={{ right: size.width - plotRight }}>
