@@ -1,13 +1,21 @@
 // Browser Back/Forward for researcher links. Each time the user follows a link
 // from one researcher to another, the page they leave is kept: the app's state
 // plus the small bits of screen state that live inside components (the list's
-// search, sort, page and scroll, and the reading choice). Back and Forward then
+// search, domain, sort, page and scroll, and the reading choice). Back and Forward then
 // put that page back, as the browser's own history would.
 import type { AppState } from "../state/AppState";
+import type { DomainKey } from "./ternary";
 
 /** Screen state held by components rather than by the app state. */
 export interface UiSnapshot {
-  list?: { search: string; sortKey: string; sortDir: string; page: number; scrollTop: number };
+  list?: {
+    search: string;
+    domain: DomainKey | null;
+    sortKey: string;
+    sortDir: string;
+    page: number;
+    scrollTop: number;
+  };
   corpusTab?: string;
 }
 

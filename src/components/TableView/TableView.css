@@ -39,6 +39,86 @@
   flex-shrink: 0;
 }
 
+/* The domain strip takes the place of the grey edge; the extra padding keeps
+   its hit area clear of the search and the pager. */
+.table-toolbar.with-domains {
+  position: relative;
+  padding-bottom: 34px;
+  border-bottom: 0;
+}
+
+.domain-strip {
+  position: absolute;
+  inset: auto 0 0;
+  height: 30px;
+  display: flex;
+}
+
+/* Not positioned: the name inside is placed against the whole strip. */
+.domain-strip button {
+  flex: 1 1 0;
+  min-width: 12px;
+  padding: 0;
+  display: flex;
+  align-items: flex-end;
+}
+
+.domain-strip button::before {
+  content: "";
+  flex: 1;
+  height: 2px;
+  background: currentColor;
+  opacity: 0.72;
+  transform-origin: bottom;
+  transition:
+    transform 0.18s ease,
+    opacity 0.18s ease;
+}
+
+.domain-strip button[aria-pressed="true"]::before {
+  opacity: 1;
+}
+
+.domain-strip button:hover::before,
+.domain-strip button:focus-visible::before {
+  opacity: 1;
+  transform: scaleY(2.5);
+}
+
+.domain-strip button:focus-visible {
+  outline: 1px solid var(--ink);
+  outline-offset: -1px;
+}
+
+/* Centred on its segment, but never past the panel's edges: the font is
+   monospaced, so half the name's width is known in ch. */
+.domain-strip-name {
+  position: absolute;
+  bottom: 9px;
+  left: clamp(var(--half) + 8px, var(--centre), 100% - var(--half) - 8px);
+  transform: translateX(-50%);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--ink-faint);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease;
+}
+
+.domain-strip button:hover .domain-strip-name,
+.domain-strip button:focus-visible .domain-strip-name {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .domain-strip button::before,
+  .domain-strip-name {
+    transition: none;
+  }
+}
+
 .table-toolbar input {
   flex: 1;
   max-width: 340px;

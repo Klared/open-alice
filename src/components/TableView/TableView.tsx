@@ -1,11 +1,12 @@
-import { Fragment, Suspense, lazy, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, Suspense, lazy, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useAppState, type PersonSort, type PlaceSort } from "../../state/AppState";
 import { isGeoScope } from "../../lib/institutions";
 import type { Person } from "../../types";
-import { DOMAIN_LABELS } from "../../lib/geoAggregate";
+import { fmtInt } from "../../lib/format";
+import { DOMAIN_LABELS, DOMAIN_ORDER } from "../../lib/geoAggregate";
 import { matchesPersonSearch } from "../../lib/people";
 import { studyInstitutionName } from "../../lib/studyInstitutionName";
-import { dominantDomainOf, type DomainKey } from "../../lib/ternary";
+import { DOMAIN_COLORS_VIVID, dominantDomainOf, type DomainKey } from "../../lib/ternary";
 import YearlyChart from "../YearlyChart/YearlyChart";
 import MetricHelp from "./MetricHelp";
 import { departWithHistory, registerUiState, takePendingUi } from "../../lib/navHistory";
@@ -335,6 +336,7 @@ export default function TableView({ people }: TableViewProps) {
   // Put back by the browser's Back/Forward: start from the list as it was left.
   const [restored] = useState(() => takePendingUi("list"));
   const [search, setSearch] = useState(restored?.search ?? "");
+  const [domain, setDomain] = useState<DomainKey | null>(restored?.domain ?? null);
   // Back/Forward restores the list as it was left; otherwise it opens in the panel's order.
   const personLevel = !isGeoScope(state.scope);
   const [initialSort] = useState<ListSort>(() =>
@@ -348,9 +350,9 @@ export default function TableView({ people }: TableViewProps) {
   useEffect(
     () =>
       registerUiState(() => ({
-        list: { search, sortKey, sortDir, page, scrollTop: document.querySelector<HTMLElement>(".table-scroll")?.scrollTop ?? 0 },
+        list: { search, domain, sortKey, sortDir, page, scrollTop: document.querySelector<HTMLElement>(".table-scroll")?.scrollTop ?? 0 },
       })),
-    [search, sortKey, sortDir, page],
+    [search, domain, sortKey, sortDir, page],
   );
   // The exact scroll position comes back too, once the opened row has settled.
   const keepScroll = useRef(restored != null);
@@ -367,7 +369,10 @@ export default function TableView({ people }: TableViewProps) {
 
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();
-    const rows = needle ? people.filter((person) => matchesPersonSearch(person, needle)) : people;
+    const rows = people.filter(
+      (person) =>
+        (!needle || matchesPersonSearch(person, needle)) && (!domain || dominantDomainOf(person) === domain),
+    );
     const sorted = [...rows].sort((a, b) => {
       const va = valueOf(a, sortKey);
       const vb = valueOf(b, sortKey);
@@ -376,7 +381,24 @@ export default function TableView({ people }: TableViewProps) {
     });
     if (sortDir === "desc") sorted.reverse();
     return sorted;
-  }, [people, search, sortKey, sortDir]);
+  }, [people, search, domain, sortKey, sortDir]);
+
+  // The strip under the toolbar: one segment per primary domain, as wide as its share of the whole list
+  // (before the search). A chosen domain takes the full width.
+  const domainStrip = useMemo(() => {
+    const counts: Record<DomainKey, number> = { computing: 0, communication: 0, sensing: 0 };
+    for (const p of people) {
+      const d = dominantDomainOf(p);
+      if (d) counts[d]++;
+    }
+    const total = DOMAIN_ORDER.reduce((sum, k) => sum + counts[k], 0);
+    return DOMAIN_ORDER.filter((k) => (domain ? k === domain : counts[k] > 0)).map((key, i, shown) => {
+      const count = counts[key];
+      const before = shown.slice(0, i).reduce((sum, k) => sum + counts[k], 0);
+      const centre = domain ? 0.5 : (before + count / 2) / total;
+      return { key, count, share: total ? count / total : 0, centre };
+    });
+  }, [people, domain]);
 
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const clampedPage = Math.min(page, pageCount - 1);
@@ -384,9 +406,9 @@ export default function TableView({ people }: TableViewProps) {
   const rangeStart = filtered.length === 0 ? 0 : clampedPage * PAGE_SIZE + 1;
   const rangeEnd = Math.min(filtered.length, clampedPage * PAGE_SIZE + PAGE_SIZE);
 
-  // Opening someone the list isn't showing, because the search hides them or they are on another page,
-  // reveals them first: a search that excludes them is cleared (one that matches them is kept) and the
-  // list moves to their page.
+  // Opening someone the list isn't showing, because the search or the domain filter hides them or they are
+  // on another page, reveals them first: a search or domain that excludes them is cleared (one that matches
+  // them is kept) and the list moves to their page. A filter chosen while their row is open is left alone.
   const revealed = useRef<string | null>(null);
   useEffect(() => {
     const id = state.pinnedPersonId;
@@ -401,13 +423,19 @@ export default function TableView({ people }: TableViewProps) {
     }
     const index = filtered.findIndex((p) => p.id === id);
     if (index === -1) {
-      if (search) setSearch(""); // the search hides them: clear it, and this runs again with the full list
-      else revealed.current = id; // not in this list at all
+      // clear what hides them, and this runs again with the list that shows them
+      const person = people.find((p) => p.id === id);
+      const needle = search.trim().toLowerCase();
+      if (!person) revealed.current = id; // not in this list at all
+      else {
+        if (needle && !matchesPersonSearch(person, needle)) setSearch("");
+        if (domain && dominantDomainOf(person) !== domain) setDomain(null);
+      }
       return;
     }
     revealed.current = id;
     setPage(Math.floor(index / PAGE_SIZE));
-  }, [state.pinnedPersonId, filtered, search]);
+  }, [state.pinnedPersonId, people, filtered, search, domain]);
 
   // Bring a freshly opened row to the top of the table, just under the sticky header, so the whole view is on
   // screen. The previously opened row collapses over ~0.28s and shifts everything below it, so the scroll is
@@ -450,7 +478,7 @@ export default function TableView({ people }: TableViewProps) {
   return (
     <div className="table-overlay">
       <div className="table-panel glass-panel" ref={panelRef}>
-        <div className="table-toolbar">
+        <div className={"table-toolbar" + (domainStrip.length ? " with-domains" : "")}>
           <input
             type="text"
             placeholder="Search name, institution, topic…"
@@ -476,6 +504,30 @@ export default function TableView({ people }: TableViewProps) {
               ›
             </button>
           </div>
+          {domainStrip.length > 0 && (
+            <div className="domain-strip" role="group" aria-label="Filter by primary domain">
+              {domainStrip.map(({ key, count, share, centre }) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={domain === key}
+                  aria-label={`${DOMAIN_LABELS[key]}, ${fmtInt(count)} ${count === 1 ? "person" : "people"} (${Math.round(share * 100)}%)`}
+                  style={{ color: DOMAIN_COLORS_VIVID[key], flexGrow: Math.max(1, count) }}
+                  onClick={() => {
+                    setDomain(domain === key ? null : key);
+                    setPage(0);
+                  }}
+                >
+                  <span
+                    className="domain-strip-name"
+                    style={{ "--centre": `${centre * 100}%`, "--half": `${DOMAIN_LABELS[key].length / 2}ch` } as CSSProperties}
+                  >
+                    {DOMAIN_LABELS[key]}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         <div className="table-scroll">
           <table className="people-table">
