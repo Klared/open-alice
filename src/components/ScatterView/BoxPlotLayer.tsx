@@ -3,12 +3,23 @@ import type { ScaleLinear } from "d3-scale";
 import type { BoxOrient } from "../../types";
 import { boxGeom, boxTurnAt, pairBoxTurns, type BoxBin, type BoxGeom } from "../../lib/boxplot";
 
-// The boxes turn one after another, each setting off as the one before it is
-// about to land.
-const BOX_MS = 300;
-const NEXT_MS = 170;
+// The boxes turn one after another. Each eases out of its place and into the
+// new one, and the run as a whole does the same: the first and last boxes set
+// off further apart than those in the middle.
+const BOX_MS = 320;
+const GAP_ENDS_MS = 240; // between two starts, towards either end of the run
+const GAP_DIP_MS = 130; // how much closer they are in the middle
 
-const ease = (t: number) => t * t * (3 - 2 * t);
+const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (2 - 2 * t) ** 3 / 2);
+
+/** When each of `count` boxes sets off, in ms from the start of the turn. */
+function startTimes(count: number): number[] {
+  const starts = [0];
+  for (let i = 0; i < count - 1; i++) {
+    starts.push(starts[i] + GAP_ENDS_MS - GAP_DIP_MS * Math.sin((Math.PI * (i + 0.5)) / (count - 1)));
+  }
+  return starts;
+}
 
 function Outliers({ points, k, opacity }: { points: BoxGeom["outliers"]; k: number; opacity?: number }) {
   if (opacity === 0) return null;
@@ -50,7 +61,8 @@ export default function BoxPlotLayer({ rows, columns, orient, xScale, yScale, zo
   const [turn, setTurn] = useState(target);
   const turnRef = useRef(turn);
   const turns = useMemo(() => pairBoxTurns(rowGeoms.map((b) => b.g), columnGeoms.map((b) => b.g)), [rowGeoms, columnGeoms]);
-  const turnMs = BOX_MS + NEXT_MS * Math.max(0, turns.length - 1);
+  const starts = useMemo(() => startTimes(turns.length), [turns.length]);
+  const turnMs = starts[starts.length - 1] + BOX_MS;
   useEffect(() => {
     const from = turnRef.current;
     if (from === target) return;
@@ -79,7 +91,7 @@ export default function BoxPlotLayer({ rows, columns, orient, xScale, yScale, zo
   }, [settled]);
 
   if (!settled) {
-    const progress = turns.map((_, i) => ease(Math.min(1, Math.max(0, (turn * turnMs - i * NEXT_MS) / BOX_MS))));
+    const progress = turns.map((_, i) => ease(Math.min(1, Math.max(0, (turn * turnMs - starts[i]) / BOX_MS))));
     const moving = turns.map((box, i) => ({ i, box, t: progress[i] }));
     // Those on their way pass over those at rest.
     moving.sort((a, b) => Number(a.t > 0 && a.t < 1) - Number(b.t > 0 && b.t < 1));
