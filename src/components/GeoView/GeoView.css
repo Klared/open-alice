@@ -17,10 +17,6 @@
   height: min(100%, 780px);
 }
 
-.geo-node {
-  cursor: pointer;
-}
-
 /* Soft drop shadow on the whole landmass (one filter on the group, so
    neighbouring countries don't shadow each other) — reads as floating. */
 .geo-land {
@@ -37,59 +33,41 @@
   transition: fill 0.25s ease;
 }
 
-/* Nordics overview: the land itself reacts to the mouse, like its bubble */
+/* Nordics overview: the land itself is the pointer target (hover to inspect, click to open) */
 .geo-outline[data-hoverable] {
   pointer-events: all;
+  cursor: pointer;
 }
 
-/* Hovered bubble: a small grow, with a soft white glow centred behind it. */
-.geo-hover-fx {
-  transform: scale(1);
-  transition: transform 0.25s ease;
+/* The heat surface (HeatLayer): one picture per state, crossfaded. It never takes the pointer. */
+.geo-heat {
+  pointer-events: none;
 }
-.geo-hover-fx[data-on] {
-  transform: scale(1.07);
+.geo-heat-layer {
+  opacity: 0;
+  transition: opacity 0.3s ease;
 }
-/* First visit only (see INTRO_* in GeoView.tsx): the land fades in, then the dots pop in
-   as a wave from Sweden with a small bounce. */
-.geo-land[data-intro] {
+.geo-heat-layer[data-on] {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .geo-heat-layer {
+    transition: none;
+  }
+}
+
+/* First visit only: the land fades in, then the heat. */
+.geo-land[data-intro],
+.geo-coasts[data-intro] {
   animation: geo-intro-fade 750ms ease-out both;
 }
-.geo-hover-fx[data-intro] {
-  animation: geo-intro-in 380ms cubic-bezier(0.22, 0.7, 0.3, 1) var(--arrive, 120ms) backwards;
+.geo-heat[data-intro] {
+  animation: geo-intro-fade 700ms ease-out 400ms both;
 }
 @keyframes geo-intro-fade {
   from {
     opacity: 0;
   }
-}
-@keyframes geo-intro-in {
-  0% {
-    opacity: 0;
-    transform: scale(0.02);
-  }
-  35% {
-    opacity: 1;
-  }
-  68% {
-    transform: scale(1.18);
-  }
-  84% {
-    transform: scale(0.98);
-  }
-  100% {
-    transform: scale(1);
-  }
-}
-.geo-hover-halo {
-  fill: #fff;
-  opacity: 0;
-  filter: blur(12px);
-  pointer-events: none;
-  transition: opacity 0.25s ease;
-}
-.geo-hover-fx[data-on] .geo-hover-halo {
-  opacity: 0.55;
 }
 
 /* the scene that is zooming away must not react to the mouse any more */
@@ -97,9 +75,19 @@
   pointer-events: none;
 }
 
-/* ...and the country darkens slightly while it or its bubble is hovered */
+/* ...and the country darkens slightly while it or its panel row is hovered */
 .geo-outline[data-hovered] {
   fill: color-mix(in srgb, var(--paper-deep) 88%, var(--ink));
+}
+
+/* lines only, drawn over the heat; an inspected country gets a heavy ink border so it reads through it */
+.geo-outline.geo-coast {
+  fill: none;
+  pointer-events: none;
+}
+.geo-outline.geo-coast[data-hovered] {
+  stroke: var(--ink);
+  stroke-width: 2.6;
 }
 
 /* Zero-data fallback circle (see PieGlyph) — a plain grey circle never gets
@@ -112,11 +100,6 @@
   stroke: rgba(255, 255, 255, 0.7);
   stroke-width: 1;
   transition: stroke 0.15s ease;
-}
-
-.geo-node:hover .geo-pie-fallback {
-  stroke: var(--ink);
-  stroke-width: 1.5;
 }
 
 .inst-label {
@@ -509,8 +492,8 @@
    are set inline: the scale and shift between the two map fits) and every piece moves in its own way, per
    direction (data-dir on the svg):
      in   (Nordics -> country): 1st half the camera zooms to the country while the other countries fade;
-                                2nd half its circle splits into the universities, which fan out.
-     out  (country -> Nordics): 1st half the universities merge into the country's circle;
+                                2nd half the universities fan out.
+     out  (country -> Nordics): 1st half the universities merge into the country's centre;
                                 2nd half the camera zooms out while the other countries fade back in.
      swap (anything else):      a plain cross-zoom.
    The duration is --geo-ms, set from GEO_ZOOM_MS in GeoView.tsx. */
@@ -554,20 +537,9 @@
   display: none;
 }
 
-/* ---- in: the other countries (outlines, circles, names) fade out while the camera zooms ---- */
-.geo-svg[data-dir="in"] .geo-scene-out :is(.geo-outline, .geo-node-body, .geo-labels) {
+/* ---- in: the other countries (outlines, heat, names) fade out while the camera zooms ---- */
+.geo-svg[data-dir="in"] .geo-scene-out :is(.geo-outline, .geo-heat, .geo-labels) {
   animation: geo-fade-out calc(var(--geo-ms, 1200ms) * 0.45) ease both;
-}
-/* ...but the country's own circle stays whole through the zoom, then gives way as it splits */
-.geo-svg[data-dir="in"] .geo-scene-out[data-skip="SE"] .geo-node[data-cc="SE"] .geo-node-body,
-.geo-svg[data-dir="in"] .geo-scene-out[data-skip="NO"] .geo-node[data-cc="NO"] .geo-node-body,
-.geo-svg[data-dir="in"] .geo-scene-out[data-skip="DK"] .geo-node[data-cc="DK"] .geo-node-body,
-.geo-svg[data-dir="in"] .geo-scene-out[data-skip="IS"] .geo-node[data-cc="IS"] .geo-node-body,
-.geo-svg[data-dir="in"] .geo-scene-out[data-skip="FI"] .geo-node[data-cc="FI"] .geo-node-body,
-.geo-svg[data-dir="in"] .geo-scene-out[data-skip="EE"] .geo-node[data-cc="EE"] .geo-node-body,
-.geo-svg[data-dir="in"] .geo-scene-out[data-skip="LV"] .geo-node[data-cc="LV"] .geo-node-body,
-.geo-svg[data-dir="in"] .geo-scene-out[data-skip="LT"] .geo-node[data-cc="LT"] .geo-node-body {
-  animation: geo-circle-split var(--geo-ms, 1200ms) ease both;
 }
 /* the universities wait for the zoom, then slide out of the country's centre; their names come last */
 .geo-svg[data-dir="in"] .geo-scene-in .geo-split {
@@ -584,18 +556,8 @@
 .geo-svg[data-dir="out"] .geo-scene-out .geo-labels {
   animation: geo-fade-out calc(var(--geo-ms, 1200ms) * 0.2) ease both;
 }
-/* ...the country's circle forms where they met, then the camera zooms out and the others fade back in */
-.geo-svg[data-dir="out"] .geo-scene-in[data-skip="SE"] .geo-node[data-cc="SE"] .geo-node-body,
-.geo-svg[data-dir="out"] .geo-scene-in[data-skip="NO"] .geo-node[data-cc="NO"] .geo-node-body,
-.geo-svg[data-dir="out"] .geo-scene-in[data-skip="DK"] .geo-node[data-cc="DK"] .geo-node-body,
-.geo-svg[data-dir="out"] .geo-scene-in[data-skip="IS"] .geo-node[data-cc="IS"] .geo-node-body,
-.geo-svg[data-dir="out"] .geo-scene-in[data-skip="FI"] .geo-node[data-cc="FI"] .geo-node-body,
-.geo-svg[data-dir="out"] .geo-scene-in[data-skip="EE"] .geo-node[data-cc="EE"] .geo-node-body,
-.geo-svg[data-dir="out"] .geo-scene-in[data-skip="LV"] .geo-node[data-cc="LV"] .geo-node-body,
-.geo-svg[data-dir="out"] .geo-scene-in[data-skip="LT"] .geo-node[data-cc="LT"] .geo-node-body {
-  animation: geo-circle-appear calc(var(--geo-ms, 1200ms) * 0.25) ease-out calc(var(--geo-ms, 1200ms) * 0.3) both;
-}
-.geo-svg[data-dir="out"] .geo-scene-in :is(.geo-outline, .geo-node-body, .geo-labels) {
+/* ...then the camera zooms out and the others fade back in */
+.geo-svg[data-dir="out"] .geo-scene-in :is(.geo-outline, .geo-heat, .geo-labels) {
   animation: geo-fade-in calc(var(--geo-ms, 1200ms) * 0.45) ease calc(var(--geo-ms, 1200ms) * 0.5) both;
 }
 
@@ -610,11 +572,8 @@
 .geo-svg[data-dir="out"] .geo-scene-in[data-logos] {
   animation-name: geo-zoom-in-now;
 }
-.geo-svg[data-dir="out"] .geo-scene-in[data-logos] :is(.geo-outline, .geo-node-body, .geo-labels) {
+.geo-svg[data-dir="out"] .geo-scene-in[data-logos] :is(.geo-outline, .geo-heat, .geo-labels) {
   animation: geo-fade-in calc(var(--geo-ms, 1200ms) * 0.5) ease calc(var(--geo-ms, 1200ms) * 0.2) both;
-}
-.geo-svg[data-dir="out"] .geo-scene-in[data-logos][data-skip] .geo-node-body {
-  animation: geo-circle-appear calc(var(--geo-ms, 1200ms) * 0.3) ease-out calc(var(--geo-ms, 1200ms) * 0.4) both;
 }
 /* no fade: the zooming country is the only copy of itself until the Nordics map takes over at the end */
 @keyframes geo-zoom-out-now {
@@ -694,30 +653,6 @@
   }
   to {
     transform: translate(var(--bx), var(--by)) scale(var(--s));
-  }
-}
-
-@keyframes geo-circle-split {
-  0%,
-  48% {
-    transform: scale(1);
-    opacity: 1;
-  }
-  64%,
-  100% {
-    transform: scale(0.2);
-    opacity: 0;
-  }
-}
-
-@keyframes geo-circle-appear {
-  from {
-    transform: scale(0.2);
-    opacity: 0;
-  }
-  to {
-    transform: scale(1);
-    opacity: 1;
   }
 }
 
