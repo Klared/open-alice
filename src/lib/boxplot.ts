@@ -192,37 +192,67 @@ export function boxGeom(
   };
 }
 
-/** A box on its way between rows and columns, in the frame that turns with it. */
-export interface TurningBox {
+/** A box along its own axis, low to high from left to right, placed by its centre and angle. */
+interface BoxPose {
   x: number;
   y: number;
-  w: number;
-  h: number;
-  median: number; // x of the median line, which spans the box's height
+  length: number;
+  thick: number;
+  median: number; // this and the whiskers are offsets from the centre
+  whiskerLo: number;
+  whiskerHi: number;
+}
+
+function poseOf(g: BoxGeom, horiz: boolean): BoxPose {
+  const x = g.rectX + g.rectW / 2;
+  const y = g.rectY + g.rectH / 2;
+  return horiz
+    ? { x, y, length: g.rectW, thick: g.rectH, median: g.medianX1 - x, whiskerLo: g.capLoX1 - x, whiskerHi: g.capHiX1 - x }
+    : { x, y, length: g.rectH, thick: g.rectW, median: y - g.medianY1, whiskerLo: y - g.capLoY1, whiskerHi: y - g.capHiY1 };
+}
+
+/** One box turning from a row into a column. */
+export interface BoxTurn {
+  row: BoxPose;
+  column: BoxPose;
+  rowOutliers: BoxGeom["outliers"];
+  columnOutliers: BoxGeom["outliers"];
+  /** Leaves a row that another box still holds, so it is not drawn until it sets off. */
+  spare: boolean;
 }
 
 /**
- * Rows turning into columns. The whole plot is drawn rotated by 90 degrees x `t`
- * clockwise about (cx, cy); these are the boxes inside that turning frame, eased
- * from the rows (t = 0) to the columns as seen from it (t = 1). A clockwise
- * quarter turn takes the bottom row to the left, so rows and columns pair up in
- * bin order, and where there are more of one, neighbours split from (or merge
- * into) the same box.
+ * Pairs rows with columns in bin order, low with low. Where there are more of
+ * one than the other, some boxes share a partner.
  */
-export function boxTurn(rows: BoxGeom[], columns: BoxGeom[], cx: number, cy: number, t: number): TurningBox[] {
+export function pairBoxTurns(rows: BoxGeom[], columns: BoxGeom[]): BoxTurn[] {
   if (!rows.length || !columns.length) return [];
   const count = Math.max(rows.length, columns.length);
-  const pick = (list: BoxGeom[], i: number) => list[count === 1 ? 0 : Math.round((i * (list.length - 1)) / (count - 1))];
-  const mix = (a: number, b: number) => a + (b - a) * t;
+  const partner = (length: number, i: number) => (count === 1 ? 0 : Math.round((i * (length - 1)) / (count - 1)));
   return Array.from({ length: count }, (_, i) => {
-    const row = pick(rows, i);
-    const column = pick(columns, i);
+    const r = partner(rows.length, i);
+    const column = columns[partner(columns.length, i)];
     return {
-      x: mix(row.rectX, cx + column.rectY - cy),
-      y: mix(row.rectY, cy - (column.rectX + column.rectW - cx)),
-      w: mix(row.rectW, column.rectH),
-      h: mix(row.rectH, column.rectW),
-      median: mix(row.medianX1, cx + column.medianY1 - cy),
+      row: poseOf(rows[r], true),
+      column: poseOf(column, false),
+      rowOutliers: rows[r].outliers,
+      columnOutliers: column.outliers,
+      spare: i + 1 < count && partner(rows.length, i + 1) === r,
     };
   });
+}
+
+/** Where a turning box is: `t` runs from its row (0) to its column (1), a quarter turn that brings its high end up. */
+export function boxTurnAt({ row, column }: BoxTurn, t: number): BoxPose & { angle: number } {
+  const mix = (key: keyof BoxPose) => row[key] + (column[key] - row[key]) * t;
+  return {
+    x: mix("x"),
+    y: mix("y"),
+    length: mix("length"),
+    thick: mix("thick"),
+    median: mix("median"),
+    whiskerLo: mix("whiskerLo"),
+    whiskerHi: mix("whiskerHi"),
+    angle: -90 * t,
+  };
 }
