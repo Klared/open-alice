@@ -16,6 +16,8 @@ import { ScopeHoverProvider } from "./state/ScopeHover";
 import "./App.css";
 import { useWindowedShares } from "./hooks/useWindowedShares";
 import type { Person } from "./types";
+import { coPatentIndex } from "./lib/patents";
+import { CoPatentsContext } from "./state/CoPatentsContext";
 
 // three.js is heavy; only fetch it when someone opens a person's details.
 const PersonExplorer = lazy(() => import("./components/PersonExplorer/PersonExplorer"));
@@ -60,6 +62,8 @@ function AppInner() {
     [collaborations, dataset],
   );
 
+  const coPatents = useMemo(() => coPatentIndex(dataset?.people ?? [], patentLinks), [dataset, patentLinks]);
+
   if (loading) {
     return (
       <div className="boot-screen">
@@ -77,6 +81,7 @@ function AppInner() {
   }
 
   return (
+    <CoPatentsContext.Provider value={coPatents}>
     <DetailContext.Provider value={detailData}>
     <div className="app-root">
       {/* The views share one stage, which slides to recentre them as the scope
@@ -85,7 +90,6 @@ function AppInner() {
       {state.mapMode === "taxonomy" ? (
         <TaxonomyView
           paperCounts={windowedPaperCounts}
-          patentLinks={patentLinks}
           collaborations={collaborations}
           knownPersonIds={knownPersonIds}
         />
@@ -97,7 +101,6 @@ function AppInner() {
         <ScatterView
           dataset={dataset}
           people={visiblePeople}
-          patentLinks={patentLinks}
           collaborations={collaborations}
           knownPersonIds={knownPersonIds}
         />
@@ -128,6 +131,7 @@ function AppInner() {
         })()}
     </div>
     </DetailContext.Provider>
+    </CoPatentsContext.Provider>
   );
 }
 

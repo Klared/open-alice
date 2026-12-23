@@ -1,4 +1,5 @@
 import {
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -25,9 +26,10 @@ import { useAppState } from "../../state/AppState";
 import { representationFor, isScatterMode } from "../../lib/representation";
 import { useScopeHover } from "../../state/scopeHoverContext";
 import { isPatentHolder } from "../../lib/patents";
+import { CoPatentsContext } from "../../state/CoPatentsContext";
 import { panelReserve } from "../ScopePanel/layout";
 import { matchesPersonSearch } from "../../lib/people";
-import type { Collaborations, Dataset, Person, PatentLinks } from "../../types";
+import type { Collaborations, Dataset, Person } from "../../types";
 import {
   hasShares,
   ternaryUnit,
@@ -46,7 +48,6 @@ import "./ScatterView.css";
 interface ScatterViewProps {
   dataset: Dataset;
   people: Person[]; // already scoped to the current institution
-  patentLinks?: PatentLinks | null;
   collaborations?: Collaborations | null;
   knownPersonIds?: Set<string>;
 }
@@ -139,7 +140,7 @@ const UNGROUP_MS = 750;
 const CLUSTER_FOCUS_T = 0.4;
 
 
-export default function ScatterView({ dataset, people, patentLinks, collaborations, knownPersonIds }: ScatterViewProps) {
+export default function ScatterView({ dataset, people, collaborations, knownPersonIds }: ScatterViewProps) {
   const { state, dispatch } = useAppState();
   const { id: inspectedId, source: inspectedFrom, setHover } = useScopeHover();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -476,10 +477,10 @@ export default function ScatterView({ dataset, people, patentLinks, collaboratio
   }, [ungroup]);
 
   // ---- Patent satellites: with the patent filter on and people drawn one dot
-  // each, every holder keeps their spot and their patents orbit them. A
-  // patent shared by two holders on screen is one node linked to both. A
-  // holder with a patent count but no matched records gets that many unlinked
-  // nodes instead (the current export has counts only; see Person.patents).
+  // each, every holder keeps their spot and their co-patents orbit them. A
+  // co-patent is one node, linked to each of its inventors on screen; a holder
+  // without any stays a bare dot.
+  const coPatents = useContext(CoPatentsContext);
   const wantSatellites = filterHolders && representation === "points";
   const [patentStage, setPatentStage] = useState<PatentStage>(wantSatellites ? "on" : "off");
   useEffect(() => {
@@ -510,7 +511,6 @@ export default function ScatterView({ dataset, people, patentLinks, collaboratio
     [patentStage, people, state.mapMode],
   );
   const holderPositions = useMemo(() => new Map(holders.map((p) => [p.id, projectOf(p)])), [holders, projectOf]);
-  const holderNames = useMemo(() => new Map(holders.map((p) => [p.id, p.name])), [holders]);
 
   interface PatentSimNode extends SimulationNodeDatum {
     id: string;
@@ -518,13 +518,9 @@ export default function ScatterView({ dataset, people, patentLinks, collaboratio
     owner?: string;
     title?: string;
     link?: string;
-    /** Counted patents only: this dot's place among its holder's count. */
-    tally?: { index: number; of: number };
   }
   interface PatentGraphMeta {
-    /** `record` patents come from the export's patent records; the others only
-     * stand for a holder's patent count and carry no title, number or date. */
-    patents: { id: string; owner: string; record: boolean; title?: string; link?: string; tally?: { index: number; of: number } }[];
+    patents: { id: string; owner: string; title: string; link?: string }[];
     links: { source: string; target: string }[];
   }
 
@@ -556,28 +552,19 @@ export default function ScatterView({ dataset, people, patentLinks, collaboratio
     const links: { source: string; target: string }[] = [];
     seed.holders.forEach((p) => {
       const anchor = peoplePos.get(p.id) ?? { x: 0, y: 0 };
-      const patents = p.patents ?? [];
-      if (patents.length) {
-        patents.forEach((pt) => {
-          const nodeId = `pat-${pt.epo_id}`;
-          if (!patentById.has(nodeId)) {
-            patentById.set(nodeId, { id: nodeId, kind: "patent", owner: p.id, title: pt.title, link: pt.link, x: anchor.x, y: anchor.y });
-          }
-          links.push({ source: nodeId, target: p.id });
-        });
-      } else {
-        const count = p.total_patents || 0;
-        for (let i = 0; i < count; i++) {
-          const nodeId = `pat-${p.id}-${i}`;
-          patentById.set(nodeId, { id: nodeId, kind: "patent", owner: p.id, tally: { index: i + 1, of: count }, x: anchor.x, y: anchor.y });
-          links.push({ source: nodeId, target: p.id });
+      coPatents.get(p.id)?.forEach((pt) => {
+        const nodeId = `pat-${pt.epo_id}`;
+        if (!patentById.has(nodeId)) {
+          const title = pt.title || `${pt.epo_id} (no title in this export)`;
+          patentById.set(nodeId, { id: nodeId, kind: "patent", owner: p.id, title, link: pt.link, x: anchor.x, y: anchor.y });
         }
-      }
+        links.push({ source: nodeId, target: p.id });
+      });
     });
     const patentNodes = Array.from(patentById.values());
     const publish = () => setPatentPositions(new Map(patentNodes.map((n) => [n.id, { x: n.x ?? 0, y: n.y ?? 0 }])));
     setPatentGraph({
-      patents: patentNodes.map((n) => ({ id: n.id, owner: n.owner!, record: !n.tally, title: n.title, link: n.link, tally: n.tally })),
+      patents: patentNodes.map((n) => ({ id: n.id, owner: n.owner!, title: n.title!, link: n.link })),
       links,
     });
     // forceLink replaces each link's string ends with node objects in place;
@@ -601,7 +588,7 @@ export default function ScatterView({ dataset, people, patentLinks, collaboratio
       sim.stop();
     };
     // size: holders' pinned fx/fy are baked in at creation, so a resize restarts the sim.
-  }, [satellitesRunning, holders, plotRight, size.height]);
+  }, [satellitesRunning, holders, coPatents, plotRight, size.height]);
 
   // Pinning a person (a click) keeps their satellites highlighted, exactly
   // when you would want to inspect them at leisure.
@@ -908,20 +895,15 @@ export default function ScatterView({ dataset, people, patentLinks, collaboratio
                 const owners = patentOwners.get(pn.id);
                 const dim = highlightedHolderId != null && !owners?.has(highlightedHolderId);
                 const isHovered = hoveredPatent?.id === pn.id;
-                const ownerName = holderNames.get(pn.owner) ?? "this researcher";
-                // A record says what it is; a counted dot says it is only a count.
-                const text = pn.record
-                  ? (pn.title || "Patent record (no title in this export)")
-                  : `${ownerName} · ${pn.tally!.of === 1 ? "1 patent" : `patent ${pn.tally!.index} of ${pn.tally!.of}`} (count only)`;
                 return (
                   <circle
                     key={pn.id}
-                    className={"pat" + (pn.record ? " record" : " counted") + (dim ? " dim" : "") + (isHovered ? " hovered" : "")}
+                    className={"pat" + (dim ? " dim" : "") + (isHovered ? " hovered" : "")}
                     cx={pos.x}
                     cy={pos.y}
                     r={(isHovered ? 5.5 : 3.5) / transform.k}
-                    strokeWidth={(pn.record ? 1 : 1.2) / transform.k}
-                    onMouseEnter={(e) => setHoveredPatent({ id: pn.id, text, x: e.clientX, y: e.clientY })}
+                    strokeWidth={1 / transform.k}
+                    onMouseEnter={(e) => setHoveredPatent({ id: pn.id, text: pn.title, x: e.clientX, y: e.clientY })}
                     onMouseMove={(e) => setHoveredPatent((h) => (h ? { ...h, x: e.clientX, y: e.clientY } : h))}
                     onMouseLeave={() => setHoveredPatent(null)}
                     onClick={(e) => {
@@ -1059,7 +1041,6 @@ export default function ScatterView({ dataset, people, patentLinks, collaboratio
             y={size.height / 2 - 100}
             pinned
             onClose={unpin}
-            patentLinks={patentLinks}
             collaborations={collaborations}
             knownPersonIds={knownPersonIds}
             onPinPerson={(id) => {
@@ -1077,7 +1058,6 @@ export default function ScatterView({ dataset, people, patentLinks, collaboratio
               x={hoverScreen.x}
               y={hoverScreen.y}
               pinned={false}
-              patentLinks={patentLinks}
               collaborations={collaborations}
               knownPersonIds={knownPersonIds}
               onPinPerson={(id) => {
@@ -1092,8 +1072,6 @@ export default function ScatterView({ dataset, people, patentLinks, collaboratio
 
       {patentGraph && patentStage === "on" && (
         <PatentKey
-          records={patentGraph.patents.some((pn) => pn.record)}
-          counted={patentGraph.patents.some((pn) => !pn.record)}
           windowed={state.timeWindow !== "all"}
         />
       )}
@@ -1108,27 +1086,18 @@ export default function ScatterView({ dataset, people, patentLinks, collaboratio
 }
 
 /**
- * What the patent dots are, said where they are seen: a filled dot is a patent
- * record, a ring only one patent of a holder's count (the current export has
- * counts, not records). The period picks researchers; patents of any year count.
+ * What the patent dots are, said where they are seen: only co-patents are
+ * drawn. The period picks researchers; patents of any year count.
  */
-function PatentKey({ records, counted, windowed }: { records: boolean; counted: boolean; windowed: boolean }) {
+function PatentKey({ windowed }: { windowed: boolean }) {
   return (
     <div className="domain-legend patent-key" role="note">
-      <div className="legend-head">Patents</div>
+      <div className="legend-head">Co-patents</div>
       <div className="legend-swatches">
-        {records && (
-          <span className="legend-row">
-            <i className="legend-swatch patent-swatch record" />
-            One patent record
-          </span>
-        )}
-        {counted && (
-          <span className="legend-row">
-            <i className="legend-swatch patent-swatch counted" />
-            One patent of a holder&rsquo;s count, no record
-          </span>
-        )}
+        <span className="legend-row">
+          <i className="legend-swatch patent-swatch" />
+          One patent co-authored by two or more inventors
+        </span>
       </div>
       {windowed && <div className="patent-key-note">The period selects researchers; their patents from any year count.</div>}
     </div>

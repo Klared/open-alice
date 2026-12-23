@@ -6,7 +6,7 @@ import { scaleSqrt } from "d3-scale";
 import { max } from "d3-array";
 import { useAppState } from "../../state/AppState";
 import { useTaxonomyDataset } from "../../hooks/useTaxonomyDataset";
-import type { Collaborations, PaperCounts, PatentLinks, TaxPerson } from "../../types";
+import type { Collaborations, PaperCounts, TaxPerson } from "../../types";
 import { fmtInt } from "../../lib/format";
 import { filterByTimeWindow, personPaperCountForWindow } from "../../lib/people";
 import { countryOfScope, labelForScope, NORDICS_SCOPE } from "../../lib/institutions";
@@ -123,14 +123,12 @@ interface TaxonomyViewProps {
    * Optional: a dataset built before paper_counts_geo.json existed falls
    * back to the summed (over-)count for that one university. */
   paperCounts?: PaperCounts | null;
-  patentLinks?: PatentLinks | null;
   collaborations?: Collaborations | null;
   knownPersonIds?: Set<string>;
 }
 
 export default function TaxonomyView({
   paperCounts,
-  patentLinks,
   collaborations,
   knownPersonIds,
 }: TaxonomyViewProps = {}) {
@@ -1049,7 +1047,6 @@ export default function TaxonomyView({
             y={size.height / 2 - 100}
             pinned
             onClose={unpin}
-            patentLinks={patentLinks}
             collaborations={collaborations}
             knownPersonIds={knownPersonIds}
           />
@@ -1060,7 +1057,6 @@ export default function TaxonomyView({
               x={hoverScreen.x}
               y={hoverScreen.y}
               pinned={false}
-              patentLinks={patentLinks}
               collaborations={collaborations}
               knownPersonIds={knownPersonIds}
             />

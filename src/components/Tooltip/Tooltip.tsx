@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import type { Collaborations, Person, PatentLinks } from "../../types";
+import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import type { Collaborations, Person } from "../../types";
+import { CoPatentsContext } from "../../state/CoPatentsContext";
 import PatentsDialog from "../PatentsDialog/PatentsDialog";
 import { useAppState } from "../../state/AppState";
 import { studyInstitutionName } from "../../lib/studyInstitutionName";
@@ -15,7 +16,6 @@ interface TooltipProps {
   y: number;
   pinned: boolean;
   onClose?: () => void;
-  patentLinks?: PatentLinks | null;
   collaborations?: Collaborations | null;
   knownPersonIds?: Set<string>;
   onPinPerson?: (id: string) => void;
@@ -56,7 +56,6 @@ export default function Tooltip({
   y,
   pinned,
   onClose,
-  patentLinks,
   collaborations,
   knownPersonIds,
   onPinPerson,
@@ -119,6 +118,7 @@ export default function Tooltip({
     };
   }, [x, y, placement]);
   const [patentsOpen, setPatentsOpen] = useState(false);
+  const coPatentCount = useContext(CoPatentsContext).get(person.id)?.length ?? 0;
   const right = Math.min(window.innerWidth - 8, rightBoundary ?? window.innerWidth - 8);
   const width = rightBoundary == null ? 280 : Math.min(280, Math.max(1, right - 8));
   const left = clamp(x + 16, 8, right - width);
@@ -247,13 +247,13 @@ export default function Tooltip({
             <img src={openAlexLogo} alt="" />
           </a>
         )}
-        {person.total_patents > 0 && (
+        {coPatentCount > 0 && (
           <button
             className="tip-source tip-source-epo"
             type="button"
             onClick={() => setPatentsOpen(true)}
-            title={`Author patents (${person.total_patents}) via EPO`}
-            aria-label={`Author patents (${person.total_patents})`}
+            title={`Co-patents (${coPatentCount}) via EPO`}
+            aria-label={`Co-patents (${coPatentCount})`}
           >
             <img src={epoLogo} alt="" />
           </button>
@@ -263,7 +263,6 @@ export default function Tooltip({
         <PatentsDialog
           person={person}
           onClose={() => setPatentsOpen(false)}
-          patentLinks={patentLinks}
           knownPersonIds={knownPersonIds}
           onPinPerson={onPinPerson}
         />
