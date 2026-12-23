@@ -384,7 +384,8 @@ export default function TableView({ people }: TableViewProps) {
   }, [people, search, domain, sortKey, sortDir]);
 
   // The strip under the toolbar: one segment per primary domain, as wide as its share of the whole list
-  // (before the search). A chosen domain takes the full width.
+  // (before the search). A chosen domain takes the full width: the others stay, with no width, so the strip
+  // can ease from one to the other. The widths always total 100, which keeps that motion even.
   const domainStrip = useMemo(() => {
     const counts: Record<DomainKey, number> = { computing: 0, communication: 0, sensing: 0 };
     for (const p of people) {
@@ -392,11 +393,14 @@ export default function TableView({ people }: TableViewProps) {
       if (d) counts[d]++;
     }
     const total = DOMAIN_ORDER.reduce((sum, k) => sum + counts[k], 0);
-    return DOMAIN_ORDER.filter((k) => (domain ? k === domain : counts[k] > 0)).map((key, i, shown) => {
-      const count = counts[key];
-      const before = shown.slice(0, i).reduce((sum, k) => sum + counts[k], 0);
-      const centre = domain ? 0.5 : (before + count / 2) / total;
-      return { key, count, share: total ? count / total : 0, centre };
+    if (!total && !domain) return [];
+    let before = 0;
+    return DOMAIN_ORDER.map((key) => {
+      const share = total ? counts[key] / total : 0;
+      const width = domain ? (key === domain ? 100 : 0) : share * 100;
+      const centre = before + width / 2;
+      before += width;
+      return { key, count: counts[key], share, width, centre };
     });
   }, [people, domain]);
 
@@ -506,13 +510,15 @@ export default function TableView({ people }: TableViewProps) {
           </div>
           {domainStrip.length > 0 && (
             <div className="domain-strip" role="group" aria-label="Filter by primary domain">
-              {domainStrip.map(({ key, count, share, centre }) => (
+              {domainStrip.map(({ key, count, share, width, centre }) => (
                 <button
                   key={key}
                   type="button"
+                  inert={!width}
+                  aria-hidden={!width || undefined}
                   aria-pressed={domain === key}
                   aria-label={`${DOMAIN_LABELS[key]}, ${fmtInt(count)} ${count === 1 ? "person" : "people"} (${Math.round(share * 100)}%)`}
-                  style={{ color: DOMAIN_COLORS_VIVID[key], flexGrow: Math.max(1, count) }}
+                  style={{ color: DOMAIN_COLORS_VIVID[key], flexGrow: width }}
                   onClick={() => {
                     setDomain(domain === key ? null : key);
                     setPage(0);
@@ -520,7 +526,7 @@ export default function TableView({ people }: TableViewProps) {
                 >
                   <span
                     className="domain-strip-name"
-                    style={{ "--centre": `${centre * 100}%`, "--half": `${DOMAIN_LABELS[key].length / 2}ch` } as CSSProperties}
+                    style={{ "--centre": `${centre}%`, "--half": `${DOMAIN_LABELS[key].length / 2}ch` } as CSSProperties}
                   >
                     {DOMAIN_LABELS[key]}
                   </span>
