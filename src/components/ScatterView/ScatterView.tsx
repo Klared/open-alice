@@ -25,10 +25,11 @@ import {
 import { useAppState } from "../../state/AppState";
 import { representationFor, isScatterMode } from "../../lib/representation";
 import { useScopeHover } from "../../state/scopeHoverContext";
-import { isPatentHolder } from "../../lib/patents";
+import { externalInventors, isPatentHolder, type CoPatent, type ExternalInventor } from "../../lib/patents";
 import { CoPatentsContext } from "../../state/CoPatentsContext";
+import { studyInstitutionName } from "../../lib/studyInstitutionName";
 import { panelReserve } from "../ScopePanel/layout";
-import { matchesPersonSearch } from "../../lib/people";
+import { filterByTimeWindow, matchesPersonSearch } from "../../lib/people";
 import type { Collaborations, Dataset, Person } from "../../types";
 import {
   hasShares,
@@ -150,7 +151,7 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
   const [size, setSize] = useState({ width: 1200, height: 800 });
   const [transform, setTransform] = useState<ZoomTransform>(zoomIdentity);
   const [hoverScreen, setHoverScreen] = useState<{ x: number; y: number } | null>(null);
-  const [hoveredPatent, setHoveredPatent] = useState<{ id: string; text: string; x: number; y: number } | null>(null);
+  const [hoveredPatent, setHoveredPatent] = useState<{ id: string; text: string; hint?: string; x: number; y: number } | null>(null);
 
   // A person is inspected from here (hovering their node) or from the scope
   // panel (hovering their row). Either way their node is highlighted; only a
@@ -479,7 +480,8 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
   // ---- Patent satellites: with the patent filter on and people drawn one dot
   // each, every holder keeps their spot and their co-patents orbit them. A
   // co-patent is one node, linked to each of its inventors on screen; a holder
-  // without any stays a bare dot.
+  // without any stays a bare dot. Its inventors from other universities float
+  // around the plot on dashed links: their placement carries no axis meaning.
   const coPatents = useContext(CoPatentsContext);
   const wantSatellites = filterHolders && representation === "points";
   const [patentStage, setPatentStage] = useState<PatentStage>(wantSatellites ? "on" : "off");
@@ -514,19 +516,25 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
 
   interface PatentSimNode extends SimulationNodeDatum {
     id: string;
-    kind: "person" | "patent";
+    kind: "person" | "patent" | "external";
     owner?: string;
+    /** Person dot radius, for keeping external nodes off it. */
+    r?: number;
+    /** External nodes: the spot they were seeded at and are loosely held to. */
+    home?: { x: number; y: number };
     title?: string;
     link?: string;
   }
   interface PatentGraphMeta {
     patents: { id: string; owner: string; title: string; link?: string }[];
-    links: { source: string; target: string }[];
+    externals: (ExternalInventor & { id: string })[];
+    links: { source: string; target: string; external?: boolean }[];
   }
 
-  const patentSeedRef = useRef({ holders, projectOf });
+  const peopleById = useMemo(() => new Map(dataset.people.map((p) => [p.id, p])), [dataset.people]);
+  const patentSeedRef = useRef({ holders, projectOf, radiusScale, scope: state.scope, peopleById });
   useEffect(() => {
-    patentSeedRef.current = { holders, projectOf };
+    patentSeedRef.current = { holders, projectOf, radiusScale, scope: state.scope, peopleById };
   });
 
   const [patentPositions, setPatentPositions] = useState<Map<string, { x: number; y: number }> | null>(null);
@@ -545,14 +553,16 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
     const seed = patentSeedRef.current;
     const peopleNodes: PatentSimNode[] = seed.holders.map((p) => {
       const { cx, cy } = seed.projectOf(p);
-      return { id: p.id, kind: "person", fx: cx, fy: cy, x: cx, y: cy };
+      return { id: p.id, kind: "person", r: seed.radiusScale(p), fx: cx, fy: cy, x: cx, y: cy };
     });
     const peoplePos = new Map(peopleNodes.map((n) => [n.id, { x: n.x ?? 0, y: n.y ?? 0 }]));
     const patentById = new Map<string, PatentSimNode>();
-    const links: { source: string; target: string }[] = [];
+    const links: PatentGraphMeta["links"] = [];
+    const drawn = new Map<string, CoPatent>();
     seed.holders.forEach((p) => {
       const anchor = peoplePos.get(p.id) ?? { x: 0, y: 0 };
       coPatents.get(p.id)?.forEach((pt) => {
+        drawn.set(pt.epo_id, pt);
         const nodeId = `pat-${pt.epo_id}`;
         if (!patentById.has(nodeId)) {
           const title = pt.title || `${pt.epo_id} (no title in this export)`;
@@ -562,18 +572,63 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
       });
     });
     const patentNodes = Array.from(patentById.values());
-    const publish = () => setPatentPositions(new Map(patentNodes.map((n) => [n.id, { x: n.x ?? 0, y: n.y ?? 0 }])));
+
+    const clampX = (x: number) => Math.max(MARGIN, Math.min(plotRight - MARGIN, x));
+    const clampY = (y: number) => Math.max(MARGIN, Math.min(size.height - 90, y));
+    const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / Math.max(1, values.length);
+    const centre = { x: mean(peopleNodes.map((n) => n.x ?? 0)), y: mean(peopleNodes.map((n) => n.y ?? 0)) };
+    const externals = externalInventors([...drawn.values()], seed.scope, seed.peopleById).map((e) => ({ ...e, id: `ext-${e.identity}` }));
+    const externalNodes: PatentSimNode[] = externals.map((e, i) => {
+      const anchors = e.patentIds.map((epoId) => patentById.get(`pat-${epoId}`)!);
+      const ax = mean(anchors.map((n) => n.x ?? 0));
+      const ay = mean(anchors.map((n) => n.y ?? 0));
+      e.patentIds.forEach((epoId) => links.push({ source: `pat-${epoId}`, target: e.id, external: true }));
+      // Away from the holders' middle, fanned a little so shared anchors separate.
+      const angle = Math.atan2(ay - centre.y, ax - centre.x) + ((i % 5) - 2) * 0.25;
+      const home = { x: clampX(ax + Math.cos(angle) * 90), y: clampY(ay + Math.sin(angle) * 90) };
+      return { id: e.id, kind: "external", home, x: home.x, y: home.y };
+    });
+    const nodes = patentNodes.concat(externalNodes);
+    const publish = () => setPatentPositions(new Map(nodes.map((n) => [n.id, { x: n.x ?? 0, y: n.y ?? 0 }])));
     setPatentGraph({
       patents: patentNodes.map((n) => ({ id: n.id, owner: n.owner!, title: n.title!, link: n.link })),
+      externals,
       links,
     });
     // forceLink replaces each link's string ends with node objects in place;
     // it gets its own copies so `links` above keeps plain ids for lookups.
     const simLinks = links.map((l) => ({ ...l }));
-    const sim = forceSimulation<PatentSimNode>(peopleNodes.concat(patentNodes))
-      .force("link", forceLink<PatentSimNode, SimulationLinkDatum<PatentSimNode>>(simLinks).id((n) => n.id).distance(24).strength(0.6))
-      .force("charge", forceManyBody<PatentSimNode>().strength(-16))
-      .force("collide", forceCollide<PatentSimNode>((n) => (n.kind === "patent" ? 5 : 2)).strength(0.9))
+    const isExternal = (n: PatentSimNode) => n.kind === "external";
+    // Keeps external nodes off the researchers' dots and inside the plot.
+    const holdExternals = () => {
+      externalNodes.forEach((n) => {
+        peopleNodes.forEach((person) => {
+          const dx = (n.x ?? 0) - (person.x ?? 0);
+          const dy = (n.y ?? 0) - (person.y ?? 0);
+          const distance = Math.hypot(dx, dy) || 1;
+          const overlap = (person.r ?? 0) + 12 - distance;
+          if (overlap <= 0) return;
+          n.x = (n.x ?? 0) + (dx / distance) * overlap * 0.5;
+          n.y = (n.y ?? 0) + (dy / distance) * overlap * 0.5;
+        });
+        n.x = clampX(n.x ?? 0);
+        n.y = clampY(n.y ?? 0);
+      });
+    };
+    const sim = forceSimulation<PatentSimNode>(peopleNodes.concat(nodes))
+      .force(
+        "link",
+        forceLink<PatentSimNode, SimulationLinkDatum<PatentSimNode> & { external?: boolean }>(simLinks)
+          .id((n) => n.id)
+          // External links are long and weak, so patents stay by their local authors.
+          .distance((l) => (l.external ? 90 : 24))
+          .strength((l) => (l.external ? 0.04 : 0.6)),
+      )
+      .force("charge", forceManyBody<PatentSimNode>().strength((n) => (isExternal(n) ? -70 : -16)))
+      .force("collide", forceCollide<PatentSimNode>((n) => (isExternal(n) ? 11 : n.kind === "patent" ? 5 : 2)).strength(0.9))
+      .force("home-x", forceX<PatentSimNode>((n) => n.home?.x ?? 0).strength((n) => (isExternal(n) ? 0.12 : 0)))
+      .force("home-y", forceY<PatentSimNode>((n) => n.home?.y ?? 0).strength((n) => (isExternal(n) ? 0.12 : 0)))
+      .force("hold", holdExternals)
       .stop();
     if (prefersReducedMotion()) {
       sim.tick(300);
@@ -605,6 +660,18 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
     });
     return m;
   }, [patentGraph]);
+
+  // What a hover on a patent or an external inventor singles out: the patents
+  // concerned, and everyone who invented them.
+  const hoverFocus = useMemo(() => {
+    if (!hoveredPatent || !patentGraph) return null;
+    const external = patentGraph.externals.some((e) => e.id === hoveredPatent.id);
+    const patents = new Set(
+      external ? patentGraph.links.filter((l) => l.target === hoveredPatent.id).map((l) => l.source) : [hoveredPatent.id],
+    );
+    const inventors = new Set([...patents].flatMap((id) => [...(patentOwners.get(id) ?? [])]));
+    return { external, patents, inventors };
+  }, [hoveredPatent, patentGraph, patentOwners]);
 
   // While grouped, the sim owns each position; interaction targets (pin and
   // zoom) read from it too so they match what is on screen.
@@ -696,6 +763,23 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
       .call(zoomRef.current.transform, zoomIdentity.translate(tx, ty).scale(k));
   }
 
+  // To someone who may sit at another university: a collaborator or co-inventor
+  // link, or an external inventor's node.
+  function jumpToPerson(id: string) {
+    const p = peopleById.get(id);
+    if (!p) return;
+    if (p.university === state.scope) {
+      pinAndZoom(p);
+      return;
+    }
+    dispatch({ type: "SET_SCOPE", scope: p.university });
+    dispatch({ type: "SET_PINNED", id });
+    // The new university has its own axis scales, so the zoom waits until it is
+    // drawn. Someone the view filters out there is only pinned.
+    const drawnThere = (!filterHolders || isPatentHolder(p)) && filterByTimeWindow([p], state.timeWindow).length > 0;
+    if (drawnThere) dispatch({ type: "REQUEST_FOCUS", id });
+  }
+
   // The scope panel (a row click) or a collaborator link asks the view to pin
   // and zoom to a person, once they are in view.
   useEffect(() => {
@@ -781,19 +865,23 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
             <g className="patent-links" data-retracting={patentStage === "retracting" || undefined}>
               {patentGraph.links.map((l, i) => {
                 const source = patentPositions.get(l.source);
-                const target = holderPositions.get(l.target);
+                const external = l.external ? patentPositions.get(l.target) : undefined;
+                const target = external ? { cx: external.x, cy: external.y } : holderPositions.get(l.target);
                 if (!source || !target) return null;
                 const owners = patentOwners.get(l.source);
-                const dim = highlightedHolderId != null && !owners?.has(highlightedHolderId);
+                const dim =
+                  (highlightedHolderId != null && !owners?.has(highlightedHolderId)) ||
+                  (hoverFocus != null && (hoverFocus.external || l.external) && !hoverFocus.patents.has(l.source));
                 return (
                   <line
                     key={i}
-                    className={"pat-link" + (dim ? " dim" : "")}
+                    className={"pat-link" + (l.external ? " external" : "") + (dim ? " dim" : "")}
                     x1={source.x}
                     y1={source.y}
                     x2={target.cx}
                     y2={target.cy}
                     strokeWidth={1 / transform.k}
+                    strokeDasharray={l.external ? `${4 / transform.k} ${3 / transform.k}` : undefined}
                   />
                 );
               })}
@@ -813,7 +901,7 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
               // views reads as a flight and fade rather than a jump cut.
               const hiddenInDomains = state.mapMode === "domains" && !hasShares(p);
               const filteredOut = holdersOnly && !isPatentHolder(p);
-              const patentHoverDim = hoveredPatent != null && !patentOwners.get(hoveredPatent.id)?.has(p.id);
+              const patentHoverDim = hoverFocus != null && !hoverFocus.inventors.has(p.id);
               const hoverDim = (hoveredId != null && hoveredId !== p.id) || patentHoverDim;
               const searchDim = searchActive && !matchesPersonSearch(p, state.search);
               let opacity = 0.88;
@@ -893,7 +981,9 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
                 const pos = patentStage === "retracting" && owner ? { x: owner.cx, y: owner.cy } : live;
                 if (!pos) return null;
                 const owners = patentOwners.get(pn.id);
-                const dim = highlightedHolderId != null && !owners?.has(highlightedHolderId);
+                const dim =
+                  (highlightedHolderId != null && !owners?.has(highlightedHolderId)) ||
+                  (hoverFocus != null && hoverFocus.external && !hoverFocus.patents.has(pn.id));
                 const isHovered = hoveredPatent?.id === pn.id;
                 return (
                   <circle
@@ -909,6 +999,44 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
                     onClick={(e) => {
                       e.stopPropagation();
                       if (pn.link) window.open(pn.link, "_blank", "noopener,noreferrer");
+                    }}
+                  />
+                );
+              })}
+            </g>
+          )}
+
+          {patentGraph && patentPositions && patentGraph.externals.length > 0 && (
+            <g className="agg-external" data-retracting={patentStage === "retracting" || undefined}>
+              {patentGraph.externals.map((e) => {
+                const pos = patentPositions.get(e.id);
+                if (!pos) return null;
+                const invented = (inventor: string) => e.patentIds.some((epoId) => patentOwners.get(`pat-${epoId}`)?.has(inventor));
+                const dim =
+                  (highlightedHolderId != null && !invented(highlightedHolderId)) ||
+                  (hoverFocus != null && !hoverFocus.inventors.has(e.id)) ||
+                  (searchActive && !matchesPersonSearch(e.person, state.search));
+                const isHovered = hoveredPatent?.id === e.id;
+                const count = e.patentIds.length;
+                const text = `${e.person.name} · ${[...new Set(e.universities.map(studyInstitutionName))].join(", ")} · ${count} co-patent${count === 1 ? "" : "s"}`;
+                const hint = `Click to open at ${studyInstitutionName(e.person.university)}`;
+                return (
+                  <circle
+                    key={e.id}
+                    className={"pat-ext" + (dim ? " dim" : "") + (isHovered ? " hovered" : "")}
+                    cx={pos.x}
+                    cy={pos.y}
+                    r={(isHovered ? 6.5 : 5) / transform.k}
+                    strokeWidth={1.2 / transform.k}
+                    strokeDasharray={`${2.5 / transform.k} ${1.8 / transform.k}`}
+                    onMouseEnter={(ev) => setHoveredPatent({ id: e.id, text, hint, x: ev.clientX, y: ev.clientY })}
+                    onMouseMove={(ev) => setHoveredPatent((h) => (h ? { ...h, x: ev.clientX, y: ev.clientY } : h))}
+                    onMouseLeave={() => setHoveredPatent(null)}
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      // The node leaves with the scope change, so no mouseleave follows.
+                      setHoveredPatent(null);
+                      jumpToPerson(e.person.id);
                     }}
                   />
                 );
@@ -1043,12 +1171,7 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
             onClose={unpin}
             collaborations={collaborations}
             knownPersonIds={knownPersonIds}
-            onPinPerson={(id) => {
-              const p = dataset.people.find((pp) => pp.id === id);
-              if (!p) return;
-              if (p.university !== state.scope) dispatch({ type: "SET_SCOPE", scope: p.university });
-              pinAndZoom(p);
-            }}
+            onPinPerson={jumpToPerson}
           />
         ) : (
           hoveredPerson &&
@@ -1060,12 +1183,7 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
               pinned={false}
               collaborations={collaborations}
               knownPersonIds={knownPersonIds}
-              onPinPerson={(id) => {
-                const p = dataset.people.find((pp) => pp.id === id);
-                if (!p) return;
-                if (p.university !== state.scope) dispatch({ type: "SET_SCOPE", scope: p.university });
-                pinAndZoom(p);
-              }}
+              onPinPerson={jumpToPerson}
             />
           )
         ))}
@@ -1073,12 +1191,14 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
       {patentGraph && patentStage === "on" && (
         <PatentKey
           windowed={state.timeWindow !== "all"}
+          externals={patentGraph.externals.length > 0}
         />
       )}
 
       {hoveredPatent && (
         <div className="pat-tooltip" style={{ left: hoveredPatent.x + 14, top: hoveredPatent.y + 14 }}>
           {hoveredPatent.text}
+          {hoveredPatent.hint && <div className="pat-tooltip-hint">{hoveredPatent.hint}</div>}
         </div>
       )}
     </div>
@@ -1089,7 +1209,7 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
  * What the patent dots are, said where they are seen: only co-patents are
  * drawn. The period picks researchers; patents of any year count.
  */
-function PatentKey({ windowed }: { windowed: boolean }) {
+function PatentKey({ windowed, externals }: { windowed: boolean; externals: boolean }) {
   return (
     <div className="domain-legend patent-key" role="note">
       <div className="legend-head">Co-patents</div>
@@ -1098,6 +1218,12 @@ function PatentKey({ windowed }: { windowed: boolean }) {
           <i className="legend-swatch patent-swatch" />
           One patent co-authored by two or more inventors
         </span>
+        {externals && (
+          <span className="legend-row">
+            <i className="legend-swatch external-swatch" />
+            Co-inventor at another university (placement is not on the axes)
+          </span>
+        )}
       </div>
       {windowed && <div className="patent-key-note">The period selects researchers; their patents from any year count.</div>}
     </div>

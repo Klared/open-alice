@@ -362,6 +362,48 @@
   stroke-opacity: 1;
 }
 
+/* Co-inventors from other universities: hollow and dashed, so they never read
+   as one of this university's researchers. */
+.pat-link.external {
+  stroke-opacity: 0.55;
+}
+
+.pat-ext {
+  fill: var(--paper);
+  stroke: var(--ink-dim);
+  cursor: pointer;
+  transition: opacity 0.15s ease, r 0.15s ease;
+}
+
+.pat-ext.dim {
+  opacity: 0.18;
+}
+
+.pat-ext.hovered {
+  stroke: var(--ink);
+}
+
+.agg-external {
+  transition: opacity 0.2s ease;
+}
+
+.agg-external[data-retracting] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.external-swatch {
+  border-radius: 50%;
+  box-sizing: border-box;
+  background: var(--paper);
+  border: 1.2px dashed var(--ink-dim);
+}
+
+.pat-tooltip-hint {
+  opacity: 0.7;
+  font-size: 10.5px;
+}
+
 .pat-tooltip {
   position: fixed;
   z-index: 60;
