@@ -151,9 +151,13 @@ export default function BoxPlotLayer({ rows, columns, orient, xScale, yScale, zo
             >
               <title>{label}</title>
               <rect className="box-flip-plate" width="24" height="24" rx="4" />
-              {/* The arrow runs the way the boxes will turn. */}
+              {/* The arrows run the way the boxes will turn. */}
               <path
-                d={horiz ? "M5.5 4v4.5H10M5.5 8.5a7.4 7.4 0 1 1 0 7" : "M18.5 4v4.5H14M18.5 8.5a7.4 7.4 0 1 0 0 7"}
+                d={
+                  horiz
+                    ? "M6 9a6.5 6.5 0 0 1 11-2M6 4v5h5M18 15a6.5 6.5 0 0 1-11 2M18 20v-5h-5"
+                    : "M18 9a6.5 6.5 0 0 0-11-2M18 4v5h-5M6 15a6.5 6.5 0 0 0 11 2M6 20v-5h5"
+                }
                 fill="none"
                 stroke="currentColor"
                 strokeWidth="1.25"
