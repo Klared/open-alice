@@ -214,8 +214,8 @@ function PieGlyph({
  * The scope's domain mix at the top of the scope panel: one line naming what
  * the places are compared by and its total, and a line split by domain.
  * Pointing at a segment resizes every node on the map by its amount in that
- * domain; clicking keeps it, and the panel ranks the places by it. The frame
- * round the line goes back to all domains.
+ * domain; clicking keeps it, the segment grows to the whole line, and the panel
+ * ranks the places by it. Clicking the full line goes back to all domains.
  */
 function DomainLine({
   agg,
@@ -234,10 +234,13 @@ function DomainLine({
   onHighlight: (k: keyof DomainShares | null) => void;
   onSelect: (k: keyof DomainShares | null) => void;
 }) {
-  const [frameActive, setFrameActive] = useState(false);
-  const toggle = (k: keyof DomainShares) => onSelect(selected === k ? null : k);
   const value = selected ? agg[slicesKey][selected] : agg[metric];
   const slices = agg[slicesKey];
+  const total = DOMAIN_ORDER.reduce((s, k) => s + slices[k], 0);
+  // A picked domain takes the whole line, even if its value here is zero, so it can always be cleared.
+  // Shares sum to 1: flex-grow totals below 1 would leave part of the line empty.
+  const widthOf = (k: keyof DomainShares) => (selected ? Number(selected === k) : total > 0 ? slices[k] / total : 0);
+  const shown = DOMAIN_ORDER.filter((k) => widthOf(k) > 0);
   return (
     <div className="geo-domain-mix">
       <div className="geo-domain-mix-line">
@@ -246,67 +249,37 @@ function DomainLine({
           <AnimatedNumber value={value} /> {metric}
         </span>
       </div>
-      <div className="geo-domain-bar">
-        <svg className="geo-domain-bar-frame">
-          <g
-            className="geo-domain-all"
-            role="button"
-            tabIndex={0}
-            aria-label="All domains"
-            aria-pressed={selected == null}
-            data-active={frameActive || undefined}
-            onMouseEnter={() => {
-              setFrameActive(true);
-              onHighlight(null);
-            }}
-            onMouseLeave={() => setFrameActive(false)}
-            onFocus={() => setFrameActive(true)}
-            onBlur={() => setFrameActive(false)}
-            onClick={() => onSelect(null)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                onSelect(null);
-              }
-            }}
-          >
-            <rect className="geo-domain-all-hit" width="100%" height="100%" rx={15} />
-            <rect className="geo-domain-all-line" width="100%" height="100%" rx={15} />
-            <rect className="geo-domain-all-sweep" width="100%" height="100%" rx={15} pathLength={100} aria-hidden="true" />
-          </g>
-        </svg>
-        <div className="geo-domain-segments" aria-hidden="true">
-          {DOMAIN_ORDER.some((k) => slices[k] > 0) ? (
-            DOMAIN_ORDER.map((k) => (
-              <div
-                key={k}
-                className="geo-domain-segment"
-                data-domain={k}
-                style={{ flexGrow: slices[k] }}
-                onMouseEnter={() => onHighlight(k)}
-                onMouseLeave={() => onHighlight(null)}
-                onClick={() => toggle(k)}
-              >
-                <span style={{ background: highlight == null || highlight === k ? DOMAIN_COLORS_VIVID[k] : PANEL_DIM_FILL }} />
-              </div>
-            ))
-          ) : (
-            <div className="geo-domain-segments-empty" />
-          )}
-        </div>
-      </div>
-      {/* The segments are pointer targets only; these give the same choice to the keyboard. */}
-      <div className="visually-hidden" role="group" aria-label="Compare by domain">
+      <div
+        className="geo-domain-segments"
+        role="group"
+        aria-label="Compare by domain"
+        data-empty={shown.length === 0 || undefined}
+        onMouseLeave={() => onHighlight(null)}
+      >
         {DOMAIN_ORDER.map((k) => (
           <button
             key={k}
             type="button"
+            className="geo-domain-segment"
+            data-domain={k}
+            data-start={shown[0] === k || undefined}
+            data-end={shown[shown.length - 1] === k || undefined}
+            aria-label={DOMAIN_LABELS[k]}
             aria-pressed={selected === k}
-            onFocus={() => onHighlight(k)}
+            inert={widthOf(k) === 0}
+            style={{ flexGrow: widthOf(k) }}
+            // Move, not enter: segments resizing under a resting pointer must not count as pointing.
+            onMouseMove={() => onHighlight(k)}
+            onFocus={(e) => {
+              if (e.currentTarget.matches(":focus-visible")) onHighlight(k);
+            }}
             onBlur={() => onHighlight(null)}
-            onClick={() => toggle(k)}
+            onClick={() => {
+              onHighlight(null);
+              onSelect(selected === k ? null : k);
+            }}
           >
-            {DOMAIN_LABELS[k]}
+            <span style={{ background: highlight == null || highlight === k ? DOMAIN_COLORS_VIVID[k] : PANEL_DIM_FILL }} />
           </button>
         ))}
       </div>

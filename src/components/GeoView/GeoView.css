@@ -920,74 +920,6 @@
   }
 }
 
-/* ---- The thin frame around the domain line: back to all domains ------------------------------------ */
-.geo-domain-all {
-  cursor: pointer;
-  outline: none; /* the frame itself shows focus (see :focus-visible below) */
-}
-.geo-domain-all-hit {
-  fill: none;
-  stroke: transparent;
-  stroke-width: 8;
-  pointer-events: all;
-}
-.geo-domain-all-line {
-  fill: none;
-  stroke: var(--ink-faint);
-  stroke-width: 1.4;
-  opacity: 0.25;
-  pointer-events: none;
-  transition: opacity 180ms ease, stroke-width 180ms ease;
-}
-.geo-domain-all[data-active="true"] .geo-domain-all-line {
-  opacity: 1;
-  stroke-width: 2;
-}
-.geo-domain-all:focus-visible {
-  outline: none;
-}
-.geo-domain-all:focus-visible .geo-domain-all-line {
-  stroke: var(--ink);
-  stroke-width: 2.5;
-  opacity: 1;
-}
-.geo-domain-all-sweep {
-  fill: none;
-  stroke: var(--ink);
-  stroke-width: 2.5;
-  stroke-linecap: round;
-  stroke-dasharray: 18 82;
-  opacity: 0;
-  pointer-events: none;
-}
-.geo-domain-all:is(:hover, :focus-visible) .geo-domain-all-sweep {
-  animation: geo-domain-all-turn 1000ms cubic-bezier(0.333333, 0, 0.666667, 1) 1;
-}
-@keyframes geo-domain-all-turn {
-  0% {
-    stroke-dashoffset: 0;
-    opacity: 0;
-  }
-  15% {
-    opacity: 0.8;
-  }
-  75% {
-    opacity: 0.8;
-  }
-  100% {
-    stroke-dashoffset: -100;
-    opacity: 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .geo-domain-all-line {
-    transition: none;
-  }
-  .geo-domain-all:is(:hover, :focus-visible) .geo-domain-all-sweep {
-    animation: none;
-  }
-}
-
 /* What the ring does, shown to the right of the pie only while the ring itself is pointed at */
 .aid-overview-simple {
   position: relative;
@@ -1031,57 +963,66 @@
   color: var(--ink-faint);
 }
 
-.geo-domain-bar {
-  position: relative;
-  align-self: stretch;
-  height: 30px;
-}
-
-.geo-domain-bar-frame {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-
 /* The line is thin; each segment's pointer target is the full height of this strip. */
 .geo-domain-segments {
-  position: absolute;
-  inset: 4px 9px;
+  position: relative;
+  align-self: stretch;
   display: flex;
+  height: 22px;
 }
 
 .geo-domain-segment {
   flex-basis: 0;
+  min-width: 0;
   display: flex;
   align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
   cursor: pointer;
+  transition: flex-grow 450ms cubic-bezier(0.3, 0.7, 0.2, 1);
 }
 
-.geo-domain-segment span,
-.geo-domain-segments-empty {
+.geo-domain-segment span {
   width: 100%;
   height: 6px;
-  transition: background-color 0.3s ease;
+  transition:
+    background-color 0.3s ease,
+    border-radius 450ms ease;
 }
 
-.geo-domain-segment:first-child span {
-  border-radius: 3px 0 0 3px;
+.geo-domain-segment[data-start] span {
+  border-top-left-radius: 3px;
+  border-bottom-left-radius: 3px;
 }
 
-.geo-domain-segment:last-child span {
-  border-radius: 0 3px 3px 0;
+.geo-domain-segment[data-end] span {
+  border-top-right-radius: 3px;
+  border-bottom-right-radius: 3px;
+}
+
+.geo-domain-segment:focus-visible {
+  outline: none; /* the line itself shows focus */
+  position: relative;
+  z-index: 1; /* keeps the neighbour's line from painting over the ring */
+}
+
+.geo-domain-segment:focus-visible span {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
 }
 
 /* No domain shares yet: the same grey as the map's own fallback glyph. */
-.geo-domain-segments-empty {
-  align-self: center;
+.geo-domain-segments[data-empty]::before {
+  content: "";
+  position: absolute;
+  inset: 8px 0;
   border-radius: 3px;
   background: #5f5f58;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .geo-domain-segment,
   .geo-domain-segment span {
     transition: none;
   }
