@@ -1,6 +1,7 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { DOMAIN_COLORS_VIVID } from "../../lib/ternary";
 import { cell, segments, summits } from "./terrain";
+import { terrainBitmap } from "./terrainBitmap";
 import type { HeatNode } from "./universityHeat";
 
 const neutral = "#94a4ac";
@@ -15,34 +16,22 @@ export function TerrainPaint({ id, nodes, order }: {
     const peaks = summits(nodes);
     return peaks.map(site => ({ ...site, bounds:cell(site,peaks), parts:segments(site.mix,order) }));
   },[nodes,order]);
+  const ink = useMemo(() => terrainBitmap(cells, colours, neutral), [cells]);
+  // When the data changes, keep showing the previous ink until the new one is decoded, so it never blinks out.
+  const [shown, setShown] = useState(ink);
+  useEffect(() => {
+    let alive = true;
+    const image = new Image();
+    image.src = ink;
+    const show = () => alive && setShown(ink);
+    image.decode().then(show, show);
+    return () => {
+      alive = false;
+    };
+  }, [ink]);
   return <defs>
-    <filter id={id+"-soft"} colorInterpolationFilters="sRGB" x="-4%" y="-4%" width="108%" height="108%">
-      <feGaussianBlur stdDeviation="1.2" />
-    </filter>
-    <radialGradient id={id+"-edge"} gradientUnits="userSpaceOnUse" cx="0" cy="0" r="38">
-      <stop offset="24%" stopColor={neutral} stopOpacity="0" />
-      <stop offset="61%" stopColor={neutral} stopOpacity=".52" />
-      <stop offset="100%" stopColor={neutral} />
-    </radialGradient>
     <pattern id={id} patternUnits="userSpaceOnUse" width="1000" height="700">
-      <rect width="1000" height="700" fill={neutral}/>
-      <g filter={"url(#"+id+"-soft)"}>
-        {cells.map(({name,bounds,parts,x,y},i) => {
-          const clip=id+"-site-"+i;
-          return <g key={name}>
-            <clipPath id={clip}><polygon points={bounds}/></clipPath>
-            <g clipPath={"url(#"+clip+")"}>
-              {parts.map(({key,start,end}) => {
-                const props = { fill:colours[key] ?? neutral };
-                const pt = (a:number) => (x+112*Math.cos(a)).toFixed(2)+","+(y+112*Math.sin(a)).toFixed(2);
-                return parts.length===1 ? <circle key={key} cx={x} cy={y} r={112} {...props} /> :
-                  <path key={key} d={"M"+x+","+y+"L"+pt(start)+"A112 112 0 "+(end-start>Math.PI?1:0)+" 1 "+pt(end)+"Z"} {...props} />;
-              })}
-              <circle transform={"translate("+x+","+y+")"} r={112} fill={"url(#"+id+"-edge)"}/>
-            </g>
-          </g>;
-        })}
-      </g>
+      <image href={shown} width="1000" height="700" preserveAspectRatio="none" />
     </pattern>
   </defs>;
 }

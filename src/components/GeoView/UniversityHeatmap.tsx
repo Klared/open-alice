@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { TerrainPaint } from "./TerrainPaint";
 import { contourPaths, densityField, LEVELS, type HeatNode, type heatReference } from "./universityHeat";
 
@@ -17,6 +17,9 @@ export default function UniversityHeatmap({nodes, colour, unit, reference, order
   const id = "terrain-" + useId().replace(/[^a-zA-Z0-9]/g, "");
   const mixed = !colour && order && nodes.length > 0;
   const drawn = useRef<Float32Array | null>(null);
+  // The multicolour ink stays in place while a single domain is shown, so returning to all of them reuses it.
+  const [inkNodes, setInkNodes] = useState(mixed ? nodes : null);
+  if (mixed && inkNodes !== nodes) setInkNodes(nodes);
 
   useLayoutEffect(() => {
     const group = layer.current!;
@@ -70,7 +73,7 @@ export default function UniversityHeatmap({nodes, colour, unit, reference, order
 
   return (
     <>
-    {mixed && <TerrainPaint id={id} nodes={nodes} order={order}/>}
+    {order && inkNodes && <TerrainPaint id={id} nodes={inkNodes} order={order}/>}
     <g ref={layer} className="university-heat" role="img"
       aria-label={"Relative concentration of " + unit + " by institution"}
       color={colour ?? "#6098bc"} style={{ transitionDuration: DURATION + "ms" }}>
