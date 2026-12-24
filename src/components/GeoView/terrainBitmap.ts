@@ -27,7 +27,7 @@ function canvas() {
 
 function draw(cells: TerrainCell[], colours: Record<string, string>, neutral: string) {
   const wedges = canvas();
-  const ctx = wedges.getContext("2d", READABLE)!;
+  const ctx = wedges.getContext("2d", READABLE) as CanvasRenderingContext2D;
   ctx.scale(SCALE, SCALE);
   for (const { x, y, bounds, parts } of cells) {
     ctx.save();
@@ -57,7 +57,7 @@ function draw(cells: TerrainCell[], colours: Record<string, string>, neutral: st
     ctx.restore();
   }
   const out = canvas();
-  const ink = out.getContext("2d", READABLE)!;
+  const ink = out.getContext("2d", READABLE) as CanvasRenderingContext2D;
   ink.fillStyle = neutral;
   ink.fillRect(0, 0, out.width, out.height);
   // softens the seams between wedges; a browser without canvas filters just keeps them crisp
