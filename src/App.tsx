@@ -90,7 +90,7 @@ function AppInner() {
           knownPersonIds={knownPersonIds}
         />
       ) : state.mapMode === "geo" ? (
-        <GeoView people={timeFilteredPeople} paperCounts={windowedPaperCounts} />
+        <GeoView people={timeFilteredPeople} paperCounts={windowedPaperCounts} allPeople={dataset.people} allPaperCounts={paperCounts} />
       ) : state.mapMode === "list" ? (
         <TableView key={restoreSeq} people={visiblePeople} />
       ) : (

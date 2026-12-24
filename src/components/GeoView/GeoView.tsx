@@ -5,13 +5,15 @@ import { mean, sum } from "d3-array";
 import { pie as d3Pie, arc as d3Arc } from "d3-shape";
 import { useAppState } from "../../state/AppState";
 import CountryLogos from "./CountryLogos";
-import { HeatLayer, type HeatPoint } from "./HeatLayer";
+import UniversityHeatmap from "./UniversityHeatmap";
+import { heatReference, overviewShift, projectInstitutions } from "./universityHeat";
 import { StudyHoverCard } from "./StudyHoverCard";
 import { studyInstitutionName } from "../../lib/studyInstitutionName";
 import { compositionFit, compositionFor } from "./countryCompositions";
-import type { DomainShares, GeoSizeMetric, Person, PaperCounts } from "../../types";
+import type { DomainShares, GeoSizeMetric, Person, PaperCounts, TimeWindow } from "../../types";
 import { COUNTRY_LABELS, COUNTRY_ORDER, universityCountryMap } from "../../lib/institutions";
 import { UNI_GEO } from "../../lib/uniGeo";
+import { personPaperCountForWindow } from "../../lib/people";
 import { CITY_COUNTRY, CITY_FAN, CITY_UNIS } from "../../lib/cityGeo";
 import { DOMAIN_LABELS, DOMAIN_ORDER, DOMAIN_SHADES, aggregateGeo, type GeoAggregate } from "../../lib/geoAggregate";
 import { DOMAIN_COLORS_VIVID } from "../../lib/ternary";
@@ -118,13 +120,49 @@ interface SceneSnapshot {
 
 const pie = d3Pie<number>().sort(null);
 
-// The Nordics intro (land, then heat, fading in) plays the first time the view opens and never again in this session.
-let nordicsIntroPlayed = false;
-const INTRO_MS = 1200;
-
 interface GeoViewProps {
   people: Person[];
   paperCounts: PaperCounts | null;
+  /** Everyone and the full-period counts: the yardstick for the heat of a shorter time window. */
+  allPeople: Person[];
+  allPaperCounts: PaperCounts | null;
+}
+
+/**
+ * What each university weighs on the heat map: the panel metric (within `domain` when one is picked, as the
+ * panel's domain line counts it) and the domain mix that colours its contours.
+ */
+function institutionWeights(
+  people: Person[],
+  countries: Map<string, string>,
+  paperCounts: PaperCounts | null,
+  window: TimeWindow,
+  metric: GeoSizeMetric,
+  domain: keyof DomainShares | null,
+) {
+  const slicesKey = metric === "citations" ? "citationSlices" : metric === "people" ? "peopleSlices" : "slices";
+  const groups = new Map<string, Person[]>();
+  people.forEach((p) => {
+    if (!countries.has(p.university)) return;
+    if (!groups.has(p.university)) groups.set(p.university, []);
+    groups.get(p.university)!.push(p);
+  });
+  return [...groups].map(([name, members]) => {
+    // aggregateGeo sums whole careers when a distinct count is missing, which would oversize a window: there a
+    // university absent from the window's counts has no papers, and without any counts the years are summed.
+    let papers = paperCounts?.by_institution?.[name];
+    let slices = paperCounts?.domain_by_institution?.[name];
+    if (window !== "all") {
+      papers ??= paperCounts ? 0 : sum(members, (p) => personPaperCountForWindow(p, window) ?? 0);
+      if (paperCounts) slices ??= { computing: 0, communication: 0, sensing: 0 };
+    }
+    const agg = aggregateGeo(members, papers, slices, window);
+    if (domain) return { name, value: agg[slicesKey][domain], mix: { [domain]: agg[slicesKey][domain] } };
+    const mix: Record<string, number> = { ...agg[slicesKey] };
+    const unknown = agg[metric] - DOMAIN_ORDER.reduce((s, k) => s + mix[k], 0);
+    if (unknown > 0.001) mix.unknown = unknown;
+    return { name, value: agg[metric], mix };
+  });
 }
 
 interface HoverCard {
@@ -208,8 +246,8 @@ function PieGlyph({
 /**
  * The scope's domain mix at the top of the scope panel: one line naming what
  * the places are compared by and its total, and a line split by domain.
- * Pointing at a segment redraws the map's heat from the amounts in that
- * domain; clicking keeps it, the segment grows to the whole line, and the panel
+ * Pointing at a segment brings out that domain's colour on the map; clicking
+ * redraws the heat from the amounts in that domain, the segment grows to the whole line, and the panel
  * ranks the places by it. Clicking the full line goes back to all domains.
  */
 function DomainLine({
@@ -416,7 +454,7 @@ function CityNode({
   );
 }
 
-export default function GeoView({ people, paperCounts }: GeoViewProps) {
+export default function GeoView({ people, paperCounts, allPeople, allPaperCounts }: GeoViewProps) {
   const { state, dispatch } = useAppState();
   // Nodes are sized by whatever the scope panel ranks by, so the map and the list agree.
   const geoSizeMetric: GeoSizeMetric = state.placeSort === "name" ? "people" : state.placeSort;
@@ -539,30 +577,25 @@ export default function GeoView({ people, paperCounts }: GeoViewProps) {
     }));
   }, [people, uniCountry, paperCounts, state.timeWindow]);
 
-  const heatPoints = useMemo(
-    (): HeatPoint[] =>
-      countryScope
-        ? []
-        : uniAggs.flatMap(({ name, agg }) => {
-            const xy = UNI_GEO[name] && projection(UNI_GEO[name]);
-            return xy ? [{ x: xy[0], y: xy[1], rest: sizeMetricValue(agg, geoSizeMetric), slices: agg.slices }] : [];
-          }),
-    [countryScope, uniAggs, projection, geoSizeMetric],
-  );
+  const heatNodes = useMemo(() => {
+    if (countryScope) return [];
+    const values = institutionWeights(people, uniCountry, paperCounts, state.timeWindow, geoSizeMetric, state.geoDomain);
+    return projectInstitutions(values, uniCountry, projection);
+  }, [countryScope, people, uniCountry, paperCounts, state.timeWindow, geoSizeMetric, state.geoDomain, projection]);
 
-  // ---- first-visit intro ---------------------------------------------------------------------------
-  const [intro, setIntro] = useState(() => !nordicsIntroPlayed && !countryScope);
-  // Any real interaction ends the intro for good; otherwise it ends once the fades are done.
-  useEffect(() => {
-    if (!intro) return;
-    const end = () => {
-      nordicsIntroPlayed = true;
-      setIntro(false);
-    };
-    if (hover || countryScope) return end();
-    const timer = window.setTimeout(end, INTRO_MS);
-    return () => window.clearTimeout(timer);
-  }, [intro, hover, countryScope]);
+  // A shorter window is measured against the full period (same metric and domain), so it visibly shrinks.
+  const reference = useMemo(() => {
+    if (countryScope || state.timeWindow === "all") return;
+    // Citations over all time are otherwise the corpus h-index; the window counts yearly citations, so the
+    // yardstick has to count those too.
+    const full =
+      geoSizeMetric === "citations"
+        ? allPeople.map((p) => ({ ...p, quantum_h_index: sum(Object.values(p.yearly ?? {}), (y) => y.citations) }))
+        : allPeople;
+    const countries = universityCountryMap(allPeople);
+    const values = institutionWeights(full, countries, allPaperCounts, "all", geoSizeMetric, state.geoDomain);
+    return heatReference(projectInstitutions(values, countries, projection));
+  }, [countryScope, allPeople, allPaperCounts, state.timeWindow, geoSizeMetric, state.geoDomain, projection]);
 
   // Universities present in the drilled-into country, rolled up by city
   // (CITY_UNIS) so a multi-university city can collapse to one node and
@@ -712,7 +745,7 @@ export default function GeoView({ people, paperCounts }: GeoViewProps) {
   const inspected = (cc: string) => hover?.title === (COUNTRY_LABELS[cc] ?? cc) || fromPanel === "country:" + cc;
   const scene = (
     <>
-        <g className="geo-land" data-intro={intro ? "" : undefined}>
+        <g className="geo-land">
           {!countryScope
             ? COUNTRY_ORDER.map((cc) => {
                 const label = COUNTRY_LABELS[cc] ?? cc;
@@ -722,6 +755,7 @@ export default function GeoView({ people, paperCounts }: GeoViewProps) {
                     key={cc}
                     className="geo-outline"
                     data-cc={cc}
+                    transform={`translate(${overviewShift(cc)},0)`}
                     data-hovered={inspected(cc) ? "" : undefined}
                     data-hoverable={node ? "" : undefined}
                     onMouseEnter={node ? (e) => setHover({ x: e.clientX, y: e.clientY, title: label, agg: node.agg }) : undefined}
@@ -743,28 +777,14 @@ export default function GeoView({ people, paperCounts }: GeoViewProps) {
         </g>
 
         {!countryScope ? (
-          <>
-            <HeatLayer
-              points={heatPoints}
-              domain={hoveredPanelDomain}
-              land={COUNTRY_ORDER.map((cc) => outlinePaths[cc])}
-              width={VIEW_W}
-              height={VIEW_H}
-              intro={intro}
-            />
-            {/* coasts and borders again, above the heat; the inspected country's last, so no neighbour covers it */}
-            <g data-intro={intro ? "" : undefined} className="geo-coasts">
-              {[...COUNTRY_ORDER, ...COUNTRY_ORDER.filter(inspected)].map((cc, i) => (
-                <path
-                  key={i < COUNTRY_ORDER.length ? cc : "hover-" + cc}
-                  className="geo-outline geo-coast"
-                  data-cc={cc}
-                  data-hovered={i >= COUNTRY_ORDER.length ? "" : undefined}
-                  d={outlinePaths[cc]}
-                />
-              ))}
-            </g>
-          </>
+          <UniversityHeatmap
+            nodes={heatNodes}
+            reference={reference}
+            order={DOMAIN_ORDER}
+            preview={pointerPanelDomain}
+            colour={state.geoDomain ? DOMAIN_COLORS_VIVID[state.geoDomain] : undefined}
+            unit={state.geoDomain ? `${DOMAIN_LABELS[state.geoDomain]} ${geoSizeMetric}` : geoSizeMetric}
+          />
         ) : countryComposition ? (
           <CountryLogos
             composition={countryComposition}
@@ -839,12 +859,14 @@ export default function GeoView({ people, paperCounts }: GeoViewProps) {
   // new scene -> where it sits in the old fit (its starting pose); old scene -> where it sits in the new fit
   const zoomVars = (s: number, tx: number, ty: number): CSSProperties =>
     ({ "--s": s, "--bx": `${tx}px`, "--by": `${ty}px` }) as CSSProperties;
-  const inStyle = transition
-    ? zoomVars(transition.from.view.k / view.k, transition.from.view.tx - (transition.from.view.k / view.k) * view.tx, transition.from.view.ty - (transition.from.view.k / view.k) * view.ty)
-    : undefined;
-  const outStyle = transition
-    ? zoomVars(view.k / transition.from.view.k, view.tx - (view.k / transition.from.view.k) * transition.from.view.tx, view.ty - (view.k / transition.from.view.k) * transition.from.view.ty)
-    : undefined;
+  // Match the camera to the zoomed country's shifted position on the overview, in either direction.
+  const shift = transition?.cc ? overviewShift(transition.cc) : 0;
+  const from = transition?.from.view;
+  const fromX = (from?.tx ?? 0) + (transition?.dir === "in" ? shift : 0);
+  const toX = view.tx + (transition?.dir === "out" ? shift : 0);
+  const ratio = from ? from.k / view.k : 1;
+  const inStyle = from ? zoomVars(ratio, fromX - ratio * toX, from.ty - ratio * view.ty) : undefined;
+  const outStyle = from ? zoomVars(1 / ratio, toX - fromX / ratio, view.ty - from.ty / ratio) : undefined;
 
   // Drilling in, the leaving Nordics scene is drawn ON TOP, so the Nordics heat fades out above the
   // new map's land; the other way round, the arriving Nordics scene is on top.

@@ -37,36 +37,27 @@
 .geo-outline[data-hoverable] {
   pointer-events: all;
   cursor: pointer;
+  stroke-width: 1;
 }
 
-/* The heat surface (HeatLayer): one picture per state, crossfaded. It never takes the pointer. */
-.geo-heat {
+/* The heat surface (UniversityHeatmap): contour bands with thin light lines. It never takes the pointer. */
+.university-heat {
   pointer-events: none;
+  fill-rule: evenodd;
+  stroke: var(--paper);
+  transition-property: none;
+  stroke-linejoin: round;
 }
-.geo-heat-layer {
-  opacity: 0;
-  transition: opacity 0.3s ease;
+.university-heat path {
+  vector-effect: non-scaling-stroke;
 }
-.geo-heat-layer[data-on] {
-  opacity: 1;
-}
-@media (prefers-reduced-motion: reduce) {
-  .geo-heat-layer {
-    transition: none;
+@media (prefers-reduced-motion: no-preference) {
+  .university-heat {
+    transition-property: color;
+    transition-timing-function: cubic-bezier(0.333, 0.333, 0.667, 1);
   }
-}
-
-/* First visit only: the land fades in, then the heat. */
-.geo-land[data-intro],
-.geo-coasts[data-intro] {
-  animation: geo-intro-fade 750ms ease-out both;
-}
-.geo-heat[data-intro] {
-  animation: geo-intro-fade 700ms ease-out 400ms both;
-}
-@keyframes geo-intro-fade {
-  from {
-    opacity: 0;
+  .geo-svg pattern :is(path, circle) {
+    transition: opacity 0.24s;
   }
 }
 
@@ -78,16 +69,6 @@
 /* ...and the country darkens slightly while it or its panel row is hovered */
 .geo-outline[data-hovered] {
   fill: color-mix(in srgb, var(--paper-deep) 88%, var(--ink));
-}
-
-/* lines only, drawn over the heat; an inspected country gets a heavy ink border so it reads through it */
-.geo-outline.geo-coast {
-  fill: none;
-  pointer-events: none;
-}
-.geo-outline.geo-coast[data-hovered] {
-  stroke: var(--ink);
-  stroke-width: 2.6;
 }
 
 /* Zero-data fallback circle (see PieGlyph) — a plain grey circle never gets
@@ -538,7 +519,7 @@
 }
 
 /* ---- in: the other countries (outlines, heat, names) fade out while the camera zooms ---- */
-.geo-svg[data-dir="in"] .geo-scene-out :is(.geo-outline, .geo-heat, .geo-labels) {
+.geo-svg[data-dir="in"] .geo-scene-out :is(.geo-outline, .university-heat, .geo-labels) {
   animation: geo-fade-out calc(var(--geo-ms, 1200ms) * 0.45) ease both;
 }
 /* the universities wait for the zoom, then slide out of the country's centre; their names come last */
@@ -557,7 +538,7 @@
   animation: geo-fade-out calc(var(--geo-ms, 1200ms) * 0.2) ease both;
 }
 /* ...then the camera zooms out and the others fade back in */
-.geo-svg[data-dir="out"] .geo-scene-in :is(.geo-outline, .geo-heat, .geo-labels) {
+.geo-svg[data-dir="out"] .geo-scene-in :is(.geo-outline, .university-heat, .geo-labels) {
   animation: geo-fade-in calc(var(--geo-ms, 1200ms) * 0.45) ease calc(var(--geo-ms, 1200ms) * 0.5) both;
 }
 
@@ -572,7 +553,7 @@
 .geo-svg[data-dir="out"] .geo-scene-in[data-logos] {
   animation-name: geo-zoom-in-now;
 }
-.geo-svg[data-dir="out"] .geo-scene-in[data-logos] :is(.geo-outline, .geo-heat, .geo-labels) {
+.geo-svg[data-dir="out"] .geo-scene-in[data-logos] :is(.geo-outline, .university-heat, .geo-labels) {
   animation: geo-fade-in calc(var(--geo-ms, 1200ms) * 0.5) ease calc(var(--geo-ms, 1200ms) * 0.2) both;
 }
 /* no fade: the zooming country is the only copy of itself until the Nordics map takes over at the end */
