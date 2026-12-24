@@ -8,8 +8,8 @@ const colours: Record<string, string> = DOMAIN_COLORS_VIVID;
 
 // A single density field sets every isoline. The pattern changes its ink
 // without moving peaks, displacing campuses or stacking three heat scales.
-export function TerrainPaint({ id, nodes, order, preview }: {
-  id:string; nodes:HeatNode[]; order:string[]; preview?:string|null;
+export function TerrainPaint({ id, nodes, order }: {
+  id:string; nodes:HeatNode[]; order:string[];
 }) {
   const cells = useMemo(() => {
     const peaks = summits(nodes);
@@ -33,7 +33,7 @@ export function TerrainPaint({ id, nodes, order, preview }: {
             <clipPath id={clip}><polygon points={bounds}/></clipPath>
             <g clipPath={"url(#"+clip+")"}>
               {parts.map(({key,start,end}) => {
-                const props = { fill:colours[key] ?? neutral, opacity:preview && key!==preview ? .12 : 1 };
+                const props = { fill:colours[key] ?? neutral };
                 const pt = (a:number) => (x+112*Math.cos(a)).toFixed(2)+","+(y+112*Math.sin(a)).toFixed(2);
                 return parts.length===1 ? <circle key={key} cx={x} cy={y} r={112} {...props} /> :
                   <path key={key} d={"M"+x+","+y+"L"+pt(start)+"A112 112 0 "+(end-start>Math.PI?1:0)+" 1 "+pt(end)+"Z"} {...props} />;

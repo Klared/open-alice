@@ -254,19 +254,17 @@ function DomainLine({
   agg,
   slicesKey,
   metric,
-  highlight,
   selected,
-  onHighlight,
   onSelect,
 }: {
   agg: GeoAggregate;
   slicesKey: "slices" | "citationSlices" | "peopleSlices";
   metric: GeoSizeMetric;
-  highlight: keyof DomainShares | null;
   selected: keyof DomainShares | null;
-  onHighlight: (k: keyof DomainShares | null) => void;
   onSelect: (k: keyof DomainShares | null) => void;
 }) {
+  // Pointing at a segment only dims the others here: redrawing the map on every pointer move made it stutter.
+  const [highlight, onHighlight] = useState<keyof DomainShares | null>(null);
   const value = selected ? agg[slicesKey][selected] : agg[metric];
   const slices = agg[slicesKey];
   const total = DOMAIN_ORDER.reduce((s, k) => s + slices[k], 0);
@@ -459,23 +457,13 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
   // Nodes are sized by whatever the scope panel ranks by, so the map and the list agree.
   const geoSizeMetric: GeoSizeMetric = state.placeSort === "name" ? "people" : state.placeSort;
   const [hover, setHover] = useState<HoverCard | null>(null);
-  // Hovering a domain SECTION in the aid panel only — the panel's overview
-  // pie never changes size and never swaps to a specific institution's own
-  // mix (map hover stays fully separate, driving only its usual tooltip via
-  // `hover` above); this just recolors the pie's slices in place.
-  const [pointerPanelDomain, setHoveredPanelDomain] = useState<keyof DomainShares | null>(null);
   // A picked domain holds the map in that domain's sizing until it is cleared.
-  const hoveredPanelDomain = pointerPanelDomain ?? state.geoDomain;
+  const selectedDomain = state.geoDomain;
   const countryScope = state.scope.startsWith("country:") ? state.scope.slice(8) : null;
 
-  useEffect(() => {
-    setHoveredPanelDomain(null);
-  }, [countryScope]);
-
-  // Inspection is shared with the scope panel: a hovered country or university
-  // lights its row there, and a hovered row shows its node's domain mix here.
-  const { id: inspectedId, source: inspectedFrom, setHover: setInspected } = useScopeHover();
-  const fromPanel = inspectedFrom === "panel" ? inspectedId : null;
+  // A country or university hovered on the map lights its row in the scope panel. Not the reverse: rows passing
+  // under the pointer must not redraw the map.
+  const { setHover: setInspected } = useScopeHover();
   const hoverTitle = hover?.title ?? null;
   useEffect(() => {
     if (hoverTitle == null) {
@@ -671,18 +659,18 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
   }, [cityNodes]);
 
   const hoverDomainScale = useMemo(() => {
-    if (!hoveredPanelDomain) return null;
+    if (!selectedDomain) return null;
     // An exponent above the resting scaleSqrt's 0.5 spreads the middle out a little more.
     return scalePow().exponent(0.7).domain([0, hoverDomainMax]).range([2, 26]);
-  }, [hoveredPanelDomain, hoverDomainMax]);
+  }, [selectedDomain, hoverDomainMax]);
 
   // Rank of each university's own value in the hovered domain, biggest first (rank 0) — feeds rankFadeColor.
   const hoverDomainRank = useMemo(() => {
-    if (!hoveredPanelDomain) return { rankOf: new Map<string, number>(), total: 0 };
+    if (!selectedDomain) return { rankOf: new Map<string, number>(), total: 0 };
     const flat = cityNodes.flatMap((c) => c.members);
-    const sorted = [...flat].sort((a, b) => b.agg.slices[hoveredPanelDomain] - a.agg.slices[hoveredPanelDomain]);
+    const sorted = [...flat].sort((a, b) => b.agg.slices[selectedDomain] - a.agg.slices[selectedDomain]);
     return { rankOf: new Map(sorted.map((m, i) => [m.name, i])), total: sorted.length };
-  }, [hoveredPanelDomain, cityNodes]);
+  }, [selectedDomain, cityNodes]);
 
   // Aid panel data — same shape at both levels: an overview aggregate, a
   // {name, agg} row per unit for the top-3-by-domain lists, and each
@@ -741,8 +729,7 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
   // change the previous scene is kept for a moment: it zooms to where it lands in the new fit while
   // fading out, and the new scene zooms in from where it would have been while fading in.
   const countryComposition = compositionFor(countryScope);
-  // pointed at on the map, or its row in the panel
-  const inspected = (cc: string) => hover?.title === (COUNTRY_LABELS[cc] ?? cc) || fromPanel === "country:" + cc;
+  const inspected = (cc: string) => hover?.title === (COUNTRY_LABELS[cc] ?? cc);
   const scene = (
     <>
         <g className="geo-land">
@@ -781,7 +768,6 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
             nodes={heatNodes}
             reference={reference}
             order={DOMAIN_ORDER}
-            preview={pointerPanelDomain}
             colour={state.geoDomain ? DOMAIN_COLORS_VIVID[state.geoDomain] : undefined}
             unit={state.geoDomain ? `${DOMAIN_LABELS[state.geoDomain]} ${geoSizeMetric}` : geoSizeMetric}
           />
@@ -791,7 +777,7 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
             fit={compositionFit(countryComposition, VIEW_W, VIEW_H)}
             projection={projection}
             institutions={countryUniAgg}
-            activeName={hover?.title ?? fromPanel}
+            activeName={hover?.title ?? null}
             onHover={(item, anchor, preferred) => setHover({ x: 0, y: 0, title: item.name, agg: item.agg, anchor, preferred })}
             onLeave={() => setHover(null)}
             onChoose={(name) => dispatch({ type: "SET_SCOPE", scope: name })}
@@ -803,11 +789,11 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
                 key={city.city}
                 city={city}
                 split={countryCentre ? [countryCentre[0] - city.x, countryCentre[1] - city.y] : undefined}
-                hoveredName={hover?.title ?? fromPanel}
+                hoveredName={hover?.title ?? null}
                 onHoverMember={(e, node) => setHover({ x: e.clientX, y: e.clientY, title: node.name, agg: node.agg })}
                 onLeaveMember={() => setHover(null)}
                 onClickMember={(name) => dispatch({ type: "SET_SCOPE", scope: name })}
-                hoveredDomain={hoveredPanelDomain}
+                hoveredDomain={selectedDomain}
                 domainScale={hoverDomainScale}
                 domainRank={hoverDomainRank}
               />
@@ -821,7 +807,7 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
                   onHoverMember={() => {}}
                   onLeaveMember={() => {}}
                   onClickMember={() => {}}
-                  hoveredDomain={hoveredPanelDomain}
+                  hoveredDomain={selectedDomain}
                   domainScale={hoverDomainScale}
                   domainRank={hoverDomainRank}
                   labelsOnly
@@ -923,9 +909,7 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
             agg={panelAgg}
             slicesKey={panelSlicesKey}
             metric={geoSizeMetric}
-            highlight={hoveredPanelDomain}
             selected={state.geoDomain}
-            onHighlight={setHoveredPanelDomain}
             onSelect={(domain) => dispatch({ type: "SET_GEO_DOMAIN", domain })}
           />
         </PanelHeaderSlot>

@@ -6,9 +6,8 @@ import { contourPaths, densityField, LEVELS, type HeatNode, type heatReference }
 const DURATION = 560;
 const ARRIVAL = 920;
 
-export default function UniversityHeatmap({nodes, colour, unit, reference, order, preview}: {
+export default function UniversityHeatmap({nodes, colour, unit, reference, order}: {
   order?: string[];
-  preview?: string|null;
   reference?: ReturnType<typeof heatReference>;
   nodes: HeatNode[];
   colour?: string;
@@ -71,7 +70,7 @@ export default function UniversityHeatmap({nodes, colour, unit, reference, order
 
   return (
     <>
-    {mixed && <TerrainPaint id={id} nodes={nodes} order={order} preview={preview}/>}
+    {mixed && <TerrainPaint id={id} nodes={nodes} order={order}/>}
     <g ref={layer} className="university-heat" role="img"
       aria-label={"Relative concentration of " + unit + " by institution"}
       color={colour ?? "#6098bc"} style={{ transitionDuration: DURATION + "ms" }}>
