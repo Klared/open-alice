@@ -5,6 +5,7 @@ import { DOMAIN_ORDER, aggregateGeo, type GeoAggregate } from "./geoAggregate";
 import { studyInstitutionName } from "./studyInstitutionName";
 import { personPaperCountForWindow } from "./people";
 import type { TimeWindow } from "../types";
+import type { FieldTotals } from "./shards";
 
 /** One line of the scope panel: a place to go into, or a researcher to inspect. */
 export interface RosterRow {
@@ -108,6 +109,21 @@ export function rosterRows(
       papers: personPaperCountForWindow(p, window) ?? p.quantum_papers ?? 0,
       citations: citationsOf(p, window),
     }));
+}
+
+/** The same rows for a field that has only totals. It names nobody, so a university has none. */
+export function rosterRowsOfTotals({ people, papers, countries }: FieldTotals, scope: string): RosterRow[] {
+  const row = (id: string, kind: RosterRow["kind"], members: number, works: number): RosterRow => ({
+    id, kind, label: labelForScope(id), people: members, papers: works, citations: 0,
+  });
+  if (scope === NORDICS_SCOPE) {
+    return COUNTRY_ORDER.filter((cc) => people.by_country[cc] > 0).map((cc) =>
+      row("country:" + cc, "country", people.by_country[cc], papers.by_country[cc] ?? 0),
+    );
+  }
+  return Object.entries(people.by_institution)
+    .filter(([name, n]) => n > 0 && "country:" + countries.get(name) === scope)
+    .map(([name, n]) => row(name, "university", n, papers.by_institution[name] ?? 0));
 }
 
 /** Sorts rows; with a domain, places rank by their amount in it. */

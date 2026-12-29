@@ -188,7 +188,9 @@ function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
     case "SET_SCOPE": {
       if (action.scope === state.scope) return state;
-      const next = { ...state, scope: action.scope, mapMode: nextMapMode(state.mapMode, action.scope), pinnedPersonId: null };
+      const next = { ...state, scope: action.scope, mapMode: state.shard === "quantum" ? nextMapMode(state.mapMode, action.scope) : state.mapMode, pinnedPersonId: null };
+      // The other fields have one view, the map; Quantum keeps the one it was left in.
+      if (state.shard !== "quantum") return next;
       return { ...next, panelMinimized: panelOnArrival(state, next) };
     }
     case "SET_MAP": {
@@ -239,6 +241,7 @@ function reducer(state: AppState, action: Action): AppState {
       return {
         ...state,
         shard: action.shard,
+        mapMode: action.shard === "quantum" ? nextMapMode(state.mapMode, state.scope) : state.mapMode,
         subfield: null,
         pinnedPersonId: null,
         focusPersonId: null,

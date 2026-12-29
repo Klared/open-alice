@@ -27,6 +27,12 @@ export interface PlaceCounts {
   by_institution: Record<string, number>;
 }
 
+/** The colour of a field that has no subfield amounts to colour its map by. */
+export const SHARD_COLORS: Record<Exclude<ShardId, "quantum">, string> = {
+  photonics: "#8b5fb0",
+  nanofabrication: "#c2782a",
+};
+
 /** Totals of one field, without anything about single papers or people. */
 export interface ShardCounts {
   /** Distinct papers, by work ID. */
@@ -69,6 +75,8 @@ export interface ShardManifest {
     order: string[];
   };
   fields: ShardField[];
+  /** The country of every institution in the counts; null when nothing was counted. */
+  institutions: Record<string, string> | null;
   overlap: { works_total: number; works_by_field_combination: Record<string, number> } | null;
 }
 
@@ -122,12 +130,30 @@ function checkCounts(value: unknown, where: string): asserts value is ShardCount
   check(profiles.all.total <= value.researchers, `${where} has more profiles than researchers`);
 }
 
+/** The map adds institutions up to countries, so both have to tell the same story. */
+function checkHomes(counts: ShardCounts, institutions: unknown, where: string): void {
+  check(isObject(institutions), `${where} has counts, but no countries for its institutions`);
+  for (const window of ["all", "last10", "last5"] as const) {
+    for (const name of Object.keys(counts.works[window].by_institution)) check(isText(institutions[name]), `${where}: ${name} has no country`);
+    const sums: Record<string, number> = {};
+    for (const [name, n] of Object.entries(counts.profiles[window].by_institution)) {
+      check(isText(institutions[name]), `${where}: ${name} has no country`);
+      sums[institutions[name]] = (sums[institutions[name]] ?? 0) + n;
+    }
+    const countries = counts.profiles[window].by_country;
+    check(
+      Object.keys({ ...sums, ...countries }).every((cc) => (sums[cc] ?? 0) === (countries[cc] ?? 0)),
+      `${where}, ${window}: the researchers of the institutions do not add up to their countries`,
+    );
+  }
+}
+
 /** Returns the manifest if it keeps the contract, and throws otherwise: a wrong file must not be half used. */
 export function parseShardManifest(json: unknown): ShardManifest {
   check(isObject(json), "not an object");
   check(json.schema_version === 1, `unknown schema version ${String(json.schema_version)}`);
   check(isObject(json.source) && isText(json.source.repo), "no source");
-  const { prototypes, fields, overlap } = json;
+  const { prototypes, fields, institutions, overlap } = json;
   check(isObject(prototypes) && isText(prototypes.version), "no prototype version");
   check(isSha256(prototypes.config_sha256) && isSha256(prototypes.vectors_sha256), "missing checksums");
   check(Array.isArray(prototypes.order), "no prototype order");
@@ -143,7 +169,10 @@ export function parseShardManifest(json: unknown): ShardManifest {
     check(["available", "counts_only", "unavailable"].includes(field.status as string), `${id} has an unknown status`);
     check(["existing_shares", "cosine_similarity"].includes(field.subfield_basis as string), `${id} has an unknown basis`);
     checkSubfields(field.subfields, id, seen);
-    if (field.counts !== null) checkCounts(field.counts, id);
+    if (field.counts !== null) {
+      checkCounts(field.counts, id);
+      checkHomes(field.counts, institutions, id);
+    }
     check(field.status !== "counts_only" || field.counts !== null, `${id} promises counts but has none`);
   }
   // The scores are read by position, so the order of the categories is part of the contract.
@@ -175,6 +204,30 @@ export function shardCount(
   if (place.institution) return counts.by_institution[place.institution] ?? 0;
   if (place.country) return counts.by_country[place.country] ?? 0;
   return counts.total;
+}
+
+/** What the map and the panel draw a field from when only its totals are published. */
+export interface FieldTotals {
+  id: Exclude<ShardId, "quantum">;
+  people: PlaceCounts;
+  papers: PlaceCounts;
+  /** Of the full period: the yardstick for a shorter one. */
+  allPeople: PlaceCounts;
+  allPapers: PlaceCounts;
+  countries: Map<string, string>;
+}
+
+export function fieldTotals(manifest: ShardManifest | null, shard: ShardId, window: "all" | "last5" | "last10"): FieldTotals | null {
+  const counts = manifest?.fields.find((f) => f.id === shard)?.counts;
+  if (shard === "quantum" || !counts || !manifest?.institutions) return null;
+  return {
+    id: shard,
+    people: counts.profiles[window],
+    papers: counts.works[window],
+    allPeople: counts.profiles.all,
+    allPapers: counts.works.all,
+    countries: new Map(Object.entries(manifest.institutions)),
+  };
 }
 
 function windowForSubfield(counts: PaperCountsWindow, subfield: keyof DomainShares): PaperCountsWindow {

@@ -1,7 +1,7 @@
 import { Suspense, lazy, useEffect, useMemo, useRef } from "react";
 import { AppStateProvider, useAppState } from "./state/AppState";
 import { useDataset } from "./hooks/useDataset";
-import { peopleForScope, universityCountryMap } from "./lib/institutions";
+import { isGeoScope, peopleForScope, universityCountryMap } from "./lib/institutions";
 import { filterByTimeWindow, paperCountsForWindow } from "./lib/people";
 import Rail from "./components/Rail/Rail";
 import Colophon from "./components/Colophon/Colophon";
@@ -19,7 +19,7 @@ import type { Person } from "./types";
 import { coPatentIndex } from "./lib/patents";
 import { CoPatentsContext } from "./state/CoPatentsContext";
 import { useShardManifest } from "./hooks/useShardManifest";
-import { paperCountsForSubfield } from "./lib/shards";
+import { fieldTotals, paperCountsForSubfield } from "./lib/shards";
 import { dominantDomainOf } from "./lib/ternary";
 import ShardUnavailable from "./components/ShardUnavailable/ShardUnavailable";
 
@@ -33,6 +33,10 @@ function AppInner() {
   const { state, dispatch, restoreSeq } = useAppState();
   const { manifest, error: manifestError } = useShardManifest();
   const shardField = manifest?.fields.find((f) => f.id === state.shard);
+
+  // Photonics and Nanofabrication publish totals only: enough for the map, not for the views that draw single people.
+  const totals = useMemo(() => fieldTotals(manifest, state.shard, state.timeWindow), [manifest, state.shard, state.timeWindow]);
+  const onlyTotals = totals != null && isGeoScope(state.scope);
 
   const universityCountries = useMemo(() => (dataset ? universityCountryMap(dataset.people) : new Map<string, string>()), [dataset]);
 
@@ -122,17 +126,17 @@ function AppInner() {
       {/* The views share one stage, which slides to recentre them as the scope
           panel folds or opens (ScopePanel times the slide to its own stages). */}
       <div className="view-stage">
-      {state.shard !== "quantum" ? (
-        <ShardUnavailable shard={state.shard} field={shardField} error={manifestError} />
-      ) : state.mapMode === "taxonomy" ? (
+      {state.shard !== "quantum" && !onlyTotals ? (
+        <ShardUnavailable shard={state.shard} field={shardField} totals={totals} error={manifestError} />
+      ) : !onlyTotals && state.mapMode === "taxonomy" ? (
         <TaxonomyView
           subfieldIds={subfieldIds}
           paperCounts={windowedSubfieldCounts}
           collaborations={collaborations}
           knownPersonIds={knownPersonIds}
         />
-      ) : state.mapMode === "geo" ? (
-        <GeoView people={timeFilteredPeople} paperCounts={windowedPaperCounts} allPeople={dataset.people} allPaperCounts={paperCounts} />
+      ) : onlyTotals || state.mapMode === "geo" ? (
+        <GeoView totals={totals} people={timeFilteredPeople} paperCounts={windowedPaperCounts} allPeople={dataset.people} allPaperCounts={paperCounts} />
       ) : state.mapMode === "list" ? (
         <TableView key={restoreSeq} people={visiblePeople} />
       ) : (
@@ -146,11 +150,12 @@ function AppInner() {
       </div>
 
       {/* One panel for every graphical view; the List is its expanded form. */}
-      {state.shard === "quantum" && state.mapMode !== "list" && (
+      {(onlyTotals || (state.shard === "quantum" && state.mapMode !== "list")) && (
         <ScopePanel
           people={state.mapMode === "geo" ? timeFilteredPeople : drawnEverywhere}
           paperCounts={state.mapMode === "geo" ? windowedPaperCounts : windowedSubfieldCounts}
-          universityCountries={universityCountries}
+          universityCountries={totals?.countries ?? universityCountries}
+          totals={totals}
         />
       )}
 

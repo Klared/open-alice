@@ -16,7 +16,8 @@ import { UNI_GEO } from "../../lib/uniGeo";
 import { personPaperCountForWindow } from "../../lib/people";
 import { CITY_COUNTRY, CITY_FAN, CITY_UNIS } from "../../lib/cityGeo";
 import ScopeLabel from "../Colophon/ScopeLabel";
-import { DOMAIN_LABELS, DOMAIN_ORDER, DOMAIN_SHADES, aggregateGeo, type GeoAggregate } from "../../lib/geoAggregate";
+import { SHARD_COLORS, SHARD_LABELS, type FieldTotals, type PlaceCounts } from "../../lib/shards";
+import { DOMAIN_LABELS, DOMAIN_ORDER, DOMAIN_SHADES, aggregateGeo, aggregateOfTotals, type GeoAggregate } from "../../lib/geoAggregate";
 import { DOMAIN_COLORS_VIVID } from "../../lib/ternary";
 import nordicsGeoRaw from "../../data/nordicsGeo.json";
 import { fmtInt } from "../../lib/format";
@@ -127,6 +128,8 @@ interface GeoViewProps {
   /** Everyone and the full-period counts: the yardstick for the heat of a shorter time window. */
   allPeople: Person[];
   allPaperCounts: PaperCounts | null;
+  /** Set for a field that has only totals: the map is drawn from these instead of from people. */
+  totals: FieldTotals | null;
 }
 
 /**
@@ -164,6 +167,33 @@ function institutionWeights(
     if (unknown > 0.001) mix.unknown = unknown;
     return { name, value: agg[metric], mix };
   });
+}
+
+/** The same for a field that has only totals; without subfields there is no mix. */
+function weightsOfTotals(people: PlaceCounts, papers: PlaceCounts, metric: GeoSizeMetric) {
+  return Object.keys(people.by_institution).map((name) => ({
+    name,
+    value: (metric === "papers" ? papers : people).by_institution[name] ?? 0,
+  }));
+}
+
+/** Heads the panel for a field without subfield amounts: its size in the scope, and a line that cannot be split. */
+function FieldLine({ label, value, metric, colour }: { label: string; value: number; metric: GeoSizeMetric; colour: string }) {
+  return (
+    <div className="geo-domain-mix">
+      <div className="geo-domain-mix-line">
+        <ScopeLabel label={label} />
+        <span>
+          <AnimatedNumber value={value} /> {metric}
+        </span>
+      </div>
+      <div className="geo-domain-segments" data-explored aria-hidden="true">
+        <div className="geo-domain-segment geo-field-line" data-start data-end>
+          <span style={{ background: colour }} />
+        </div>
+      </div>
+    </div>
+  );
 }
 
 interface HoverCard {
@@ -466,10 +496,11 @@ function CityNode({
   );
 }
 
-export default function GeoView({ people, paperCounts, allPeople, allPaperCounts }: GeoViewProps) {
+export default function GeoView({ people, paperCounts, allPeople, allPaperCounts, totals }: GeoViewProps) {
   const { state, dispatch } = useAppState();
   // Nodes are sized by whatever the scope panel ranks by, so the map and the list agree.
-  const geoSizeMetric: GeoSizeMetric = state.placeSort === "name" ? "people" : state.placeSort;
+  const geoSizeMetric: GeoSizeMetric =
+    state.placeSort === "name" || (totals && state.placeSort === "citations") ? "people" : state.placeSort;
   const [hover, setHover] = useState<HoverCard | null>(null);
   // A picked domain holds the map in that domain's sizing until it is cleared.
   const selectedDomain = state.subfield;
@@ -488,7 +519,7 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
     setInspected(cc ? "country:" + cc : hoverTitle, "view");
   }, [hoverTitle, setInspected]);
 
-  const uniCountry = useMemo(() => universityCountryMap(people), [people]);
+  const uniCountry = useMemo(() => totals?.countries ?? universityCountryMap(people), [totals, people]);
 
   // Real d3-geo Mercator projection, refit to whichever geometry is on
   // screen — the whole Nordics GeometryCollection, or just the drilled-into
@@ -546,6 +577,12 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
   );
 
   const countryNodes = useMemo(() => {
+    if (totals) {
+      return COUNTRY_ORDER.map((cc) => ({
+        cc,
+        agg: aggregateOfTotals(totals.people.by_country[cc] ?? 0, totals.papers.by_country[cc] ?? 0),
+      }));
+    }
     const byCountry = new Map<string, Person[]>();
     people.forEach((p) => {
       const cc = uniCountry.get(p.university);
@@ -563,10 +600,16 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
       ),
     }));
     return withAgg;
-  }, [people, paperCounts, uniCountry, state.timeWindow]);
+  }, [totals, people, paperCounts, uniCountry, state.timeWindow]);
 
   // Every university with its own aggregate: the Nordics heat surface and a country's logos are drawn from these.
   const uniAggs = useMemo(() => {
+    if (totals) {
+      return Object.entries(totals.people.by_institution).map(([name, n]) => ({
+        name,
+        agg: aggregateOfTotals(n, totals.papers.by_institution[name] ?? 0),
+      }));
+    }
     const byUni = new Map<string, Person[]>();
     people.forEach((p) => {
       if (!uniCountry.has(p.university)) return;
@@ -577,17 +620,20 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
       name,
       agg: aggregateGeo(members, paperCounts?.by_institution?.[name], paperCounts?.domain_by_institution?.[name], state.timeWindow),
     }));
-  }, [people, uniCountry, paperCounts, state.timeWindow]);
+  }, [totals, people, uniCountry, paperCounts, state.timeWindow]);
 
   const heatNodes = useMemo(() => {
     if (countryScope) return [];
-    const values = institutionWeights(people, uniCountry, paperCounts, state.timeWindow, geoSizeMetric, state.subfield);
+    const values = totals
+      ? weightsOfTotals(totals.people, totals.papers, geoSizeMetric)
+      : institutionWeights(people, uniCountry, paperCounts, state.timeWindow, geoSizeMetric, state.subfield);
     return projectInstitutions(values, uniCountry, projection);
-  }, [countryScope, people, uniCountry, paperCounts, state.timeWindow, geoSizeMetric, state.subfield, projection]);
+  }, [countryScope, totals, people, uniCountry, paperCounts, state.timeWindow, geoSizeMetric, state.subfield, projection]);
 
   // A shorter window is measured against the full period (same metric and domain), so it visibly shrinks.
   const reference = useMemo(() => {
     if (countryScope || state.timeWindow === "all") return;
+    if (totals) return heatReference(projectInstitutions(weightsOfTotals(totals.allPeople, totals.allPapers, geoSizeMetric), totals.countries, projection));
     // Citations over all time are otherwise the corpus h-index; the window counts yearly citations, so the
     // yardstick has to count those too.
     const full =
@@ -597,27 +643,16 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
     const countries = universityCountryMap(allPeople);
     const values = institutionWeights(full, countries, allPaperCounts, "all", geoSizeMetric, state.subfield);
     return heatReference(projectInstitutions(values, countries, projection));
-  }, [countryScope, allPeople, allPaperCounts, state.timeWindow, geoSizeMetric, state.subfield, projection]);
+  }, [countryScope, totals, allPeople, allPaperCounts, state.timeWindow, geoSizeMetric, state.subfield, projection]);
 
   // Universities present in the drilled-into country, rolled up by city
   // (CITY_UNIS) so a multi-university city can collapse to one node and
   // burst open on hover instead of showing overlapping same-city pies.
   const cityNodes = useMemo(() => {
     if (!countryScope) return [];
-    const byUni = new Map<string, Person[]>();
-    people.forEach((p) => {
-      if (uniCountry.get(p.university) !== countryScope) return;
-      if (!UNI_GEO[p.university]) return;
-      if (!byUni.has(p.university)) byUni.set(p.university, []);
-      byUni.get(p.university)!.push(p);
-    });
-    const uniAgg = new Map<string, GeoAggregate>();
-    byUni.forEach((members, name) => {
-      uniAgg.set(
-        name,
-        aggregateGeo(members, paperCounts?.by_institution?.[name], paperCounts?.domain_by_institution?.[name], state.timeWindow),
-      );
-    });
+    const uniAgg = new Map(
+      uniAggs.filter((u) => uniCountry.get(u.name) === countryScope && UNI_GEO[u.name]).map((u) => [u.name, u.agg]),
+    );
     if (!uniAgg.size) return [];
 
     const maxUniVal = Math.max(1, ...[...uniAgg.values()].map((a) => sizeMetricValue(a, geoSizeMetric)));
@@ -662,7 +697,7 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
       });
       return { city: g.city, x: g.x, y: g.y, r: cr, members };
     });
-  }, [people, countryScope, uniCountry, paperCounts, projection, geoSizeMetric, state.timeWindow]);
+  }, [uniAggs, countryScope, uniCountry, projection, geoSizeMetric]);
 
   // While a domain section is hovered in the aid panel, every city-view circle resizes off its own magnitude
   // in just that domain, scaled against the biggest value across ALL THREE domains (not just the hovered one),
@@ -699,8 +734,8 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
   const nordicsAgg = useMemo(
     (): GeoAggregate => ({
       people: sum(countryNodes, (c) => c.agg.people),
-      papers: paperCounts?.total ?? sum(countryNodes, (c) => c.agg.papers),
-      papersDistinct: paperCounts != null,
+      papers: (totals ? totals.papers : paperCounts)?.total ?? sum(countryNodes, (c) => c.agg.papers),
+      papersDistinct: totals != null || paperCounts != null,
       citations: sum(countryNodes, (c) => c.agg.citations),
       citationsWindowed: countryNodes.some((c) => c.agg.citationsWindowed),
       slices: {
@@ -719,7 +754,7 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
         sensing: sum(countryNodes, (c) => c.agg.peopleSlices.sensing),
       },
     }),
-    [countryNodes, paperCounts],
+    [totals, countryNodes, paperCounts],
   );
 
   const panelAgg = countryScope ? countryAgg : nordicsAgg;
@@ -782,8 +817,8 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
             nodes={heatNodes}
             reference={reference}
             order={DOMAIN_ORDER}
-            colour={state.subfield ? DOMAIN_COLORS_VIVID[state.subfield] : undefined}
-            unit={state.subfield ? `${DOMAIN_LABELS[state.subfield]} ${geoSizeMetric}` : geoSizeMetric}
+            colour={totals ? SHARD_COLORS[totals.id] : state.subfield ? DOMAIN_COLORS_VIVID[state.subfield] : undefined}
+            unit={totals ? `${SHARD_LABELS[totals.id]} ${geoSizeMetric}` : state.subfield ? `${DOMAIN_LABELS[state.subfield]} ${geoSizeMetric}` : geoSizeMetric}
           />
         ) : countryComposition ? (
           <CountryLogos
@@ -919,13 +954,22 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
 
       {panelAgg && (
         <PanelHeaderSlot>
-          <DomainLine
-            agg={panelAgg}
-            slicesKey={panelSlicesKey}
-            metric={geoSizeMetric}
-            selected={state.subfield}
-            onSelect={(subfield) => dispatch({ type: "SET_SUBFIELD", subfield })}
-          />
+          {totals ? (
+            <FieldLine
+              label={`All ${SHARD_LABELS[totals.id].toLowerCase()}`}
+              value={panelAgg[geoSizeMetric]}
+              metric={geoSizeMetric}
+              colour={SHARD_COLORS[totals.id]}
+            />
+          ) : (
+            <DomainLine
+              agg={panelAgg}
+              slicesKey={panelSlicesKey}
+              metric={geoSizeMetric}
+              selected={state.subfield}
+              onSelect={(subfield) => dispatch({ type: "SET_SUBFIELD", subfield })}
+            />
+          )}
         </PanelHeaderSlot>
       )}
 
@@ -944,10 +988,10 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
             <b>{fmtInt(hover.agg.people)}</b>
           </div>
           <div className="row">
-            <span>{sizeByCitations ? "Citations" : "Quantum papers"}</span>
+            <span>{sizeByCitations ? "Citations" : `${totals ? SHARD_LABELS[totals.id] : "Quantum"} papers`}</span>
             <b>{fmtInt(sizeByCitations ? hover.agg.citations : hover.agg.papers)}</b>
           </div>
-          {DOMAIN_ORDER.map((k) => {
+          {!totals && DOMAIN_ORDER.map((k) => {
             const total = DOMAIN_ORDER.reduce((s, kk) => s + hover.agg.slices[kk], 0) || 1;
             return (
               <div className="row" key={k}>
@@ -961,7 +1005,9 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
           })}
           <div className="geo-caveat">
             {sizeByPeople
-              ? "Authors in the corpus, each counted once."
+              ? totals
+                ? "Authors with at least 4 papers of the field here, each counted once."
+                : "Authors in the corpus, each counted once."
               : sizeByCitations
               ? hover.agg.citationsWindowed
                 ? "Citations from papers published in the selected window, summed per author — co-authored work may count more than once."
@@ -979,10 +1025,10 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
             <b>{fmtInt(hover.agg.people)}</b>
           </div>
           <div className="row">
-            <span>{sizeByCitations ? "Citations" : "Quantum papers"}</span>
+            <span>{sizeByCitations ? "Citations" : `${totals ? SHARD_LABELS[totals.id] : "Quantum"} papers`}</span>
             <b>{fmtInt(sizeByCitations ? hover.agg.citations : hover.agg.papers)}</b>
           </div>
-          {DOMAIN_ORDER.map((k) => {
+          {!totals && DOMAIN_ORDER.map((k) => {
             const total = DOMAIN_ORDER.reduce((s, kk) => s + hover.agg.slices[kk], 0) || 1;
             return (
               <div className="row" key={k}>
@@ -996,7 +1042,9 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
           })}
           <div className="geo-caveat">
             {sizeByPeople
-              ? "Authors in the corpus, each counted once."
+              ? totals
+                ? "Authors with at least 4 papers of the field here, each counted once."
+                : "Authors in the corpus, each counted once."
               : sizeByCitations
               ? hover.agg.citationsWindowed
                 ? "Citations from papers published in the selected window, summed per author — co-authored work may count more than once."

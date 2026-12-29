@@ -5,7 +5,7 @@ import type { PaperCounts, Person } from "../../types";
 import { NORDICS_SCOPE, countryOfScope, isGeoScope, labelForScope } from "../../lib/institutions";
 import { taxScopeAllowed } from "../../lib/taxonomy";
 import { drawnPeople, isScatterMode } from "../../lib/representation";
-import { PERSON_SORT_LABELS, PLACE_SORT_LABELS, rosterRows, rowValue, sortRoster, type RosterMetric, type RosterRow } from "../../lib/scopeRoster";
+import { PERSON_SORT_LABELS, PLACE_SORT_LABELS, rosterRows, rosterRowsOfTotals, rowValue, sortRoster, type RosterMetric, type RosterRow } from "../../lib/scopeRoster";
 import { AnimatedNumber } from "../AnimatedNumber";
 import CountryFlag from "../GeoView/CountryFlag";
 import InstitutionIsotype from "../GeoView/InstitutionIsotype";
@@ -15,12 +15,15 @@ import { rememberPanelRect } from "./panelBridge";
 import { PANEL_FOLDED_TOP, PANEL_RIGHT, PANEL_WIDTH, panelReserve } from "./layout";
 import "./ScopePanel.css";
 import { fuzzyScore } from "../../lib/fuzzy";
+import type { FieldTotals } from "../../lib/shards";
 
 interface ScopePanelProps {
   /** Everyone in the time window, across every scope. */
   people: Person[];
   paperCounts: PaperCounts | null;
   universityCountries: Map<string, string>;
+  /** Set for a field that has only totals: the places are listed from these. */
+  totals: FieldTotals | null;
 }
 
 const TITLE_SWAP_MS = 380;
@@ -64,8 +67,10 @@ type FoldStage = "open" | "folding" | "folded" | "unfolding";
 const STAGE_MS = 300;
 const PANEL_FOLDED_WIDTH = 220;
 
-export default function ScopePanel({ people, paperCounts, universityCountries }: ScopePanelProps) {
+export default function ScopePanel({ people, paperCounts, universityCountries, totals }: ScopePanelProps) {
   const { state, dispatch } = useAppState();
+  // A field with only totals has one view, whatever Quantum was left in.
+  const mapMode = totals ? "geo" : state.mapMode;
   const { id: inspectedId, source: inspectedFrom, setHover } = useScopeHover();
   const setSlot = usePanelSlotTarget();
   const scope = state.scope;
@@ -91,28 +96,33 @@ export default function ScopePanel({ people, paperCounts, universityCountries }:
   };
   const folded = state.panelMinimized;
   const personLevel = !isGeoScope(scope);
-  const scatter = isScatterMode(state.mapMode);
+  const scatter = isScatterMode(mapMode);
   const filterHolders = scatter && state.patentHolders;
 
   // The panel lists what the view behind it draws, at every level, so its
   // counts agree with the canvas and the footer.
   const population = useMemo(
-    () => drawnPeople(people, state.mapMode, state.patentHolders),
-    [people, state.mapMode, state.patentHolders],
+    () => drawnPeople(people, mapMode, state.patentHolders),
+    [people, mapMode, state.patentHolders],
   );
 
   const rows = useMemo(() => {
+    if (totals) return rosterRowsOfTotals(totals, scope);
     let all = rosterRows(population, scope, universityCountries, paperCounts, state.timeWindow, !filterHolders);
     // The Disciplines wheel covers fewer places than the other views; list only those it can open.
-    if (state.mapMode === "taxonomy" && !personLevel) all = all.filter((r) => taxScopeAllowed(r.id));
+    if (mapMode === "taxonomy" && !personLevel) all = all.filter((r) => taxScopeAllowed(r.id));
     return all;
-  }, [population, scope, universityCountries, paperCounts, state.timeWindow, filterHolders, state.mapMode, personLevel]);
+  }, [totals, population, scope, universityCountries, paperCounts, state.timeWindow, filterHolders, mapMode, personLevel]);
 
-  const sort = personLevel ? state.personSort : state.placeSort;
-  const sortLabels: Record<string, string> = personLevel ? PERSON_SORT_LABELS : PLACE_SORT_LABELS;
+  // Totals have no citations, so a preference for them falls back to people.
+  const placeSort: PlaceSort = totals && state.placeSort === "citations" ? "people" : state.placeSort;
+  const sort = personLevel ? state.personSort : placeSort;
+  const sortLabels = Object.fromEntries(
+    Object.entries(personLevel ? PERSON_SORT_LABELS : PLACE_SORT_LABELS).filter(([key]) => !totals || key !== "citations"),
+  );
   // A domain picked in Geo's pie narrows the places to those active in it and
   // ranks them by their amount in it, in the sort's unit (A–Z stays A–Z).
-  const domain = state.mapMode === "geo" && !personLevel ? state.subfield : null;
+  const domain = mapMode === "geo" && !personLevel ? state.subfield : null;
   const metric: RosterMetric | null = sort === "name" ? null : (sort as RosterMetric);
 
   const shownRows = useMemo(() => {
@@ -128,7 +138,7 @@ export default function ScopePanel({ people, paperCounts, universityCountries }:
       .map((m) => m.r);
   }, [rows, sort, query, personLevel, domain, metric]);
   // Geo's pie heads the panel with its own line (what is compared, and the total).
-  const showCount = state.mapMode !== "geo";
+  const showCount = mapMode !== "geo";
 
   const total = useMemo(() => rows.reduce((sum, r) => sum + r.people, 0), [rows]);
 
@@ -206,7 +216,7 @@ export default function ScopePanel({ people, paperCounts, universityCountries }:
       (el) => el && observer.observe(el),
     );
     return () => observer.disconnect();
-  }, [folded, shownRows.length, scope, state.mapMode]);
+  }, [folded, shownRows.length, scope, mapMode]);
 
   // The list view grows out of wherever the panel stood. A layout-effect
   // cleanup runs before the panel's element leaves the page, so it can still be measured.
@@ -255,7 +265,7 @@ export default function ScopePanel({ people, paperCounts, universityCountries }:
   // the same margin it keeps on the right: its pie and a country's
   // universities need the room, and nothing else sits at the bottom right.
   // Other views keep it centred with room below (Disciplines has its caption there).
-  const bottomMargin = state.mapMode === "geo" ? PANEL_RIGHT : PANEL_FOLDED_TOP;
+  const bottomMargin = mapMode === "geo" ? PANEL_RIGHT : PANEL_FOLDED_TOP;
   const maxHeight = viewportHeight - PANEL_FOLDED_TOP - bottomMargin;
   const openHeight = Math.min(maxHeight, (heights?.full ?? 0) + 2);
   const closedHeight = (heights?.head ?? 0) + 2;

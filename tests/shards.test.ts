@@ -1,20 +1,22 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
-import { SHARD_IDS, paperCountsForSubfield, parseShardManifest, shardCount } from "../src/lib/shards.ts";
+import { SHARD_IDS, fieldTotals, paperCountsForSubfield, parseShardManifest, shardCount } from "../src/lib/shards.ts";
 import type { PaperCounts } from "../src/types/index.ts";
 
 const DATA = new URL("../public/data/", import.meta.url);
 const read = (path: string) => JSON.parse(readFileSync(new URL(path, DATA), "utf8"));
 const shipped = () => read("shards/manifest.json");
 const place = (total: number) => ({ total, by_country: { SE: total }, by_institution: { KTH: total } });
-/** The shipped file with made-up totals, for the parts that have no exported data yet. */
+/** The shipped file with small made-up totals. */
 function withCounts() {
   const m = shipped();
   const photonics = m.fields.find((f: { id: string }) => f.id === "photonics");
   photonics.status = "counts_only";
   photonics.counts = { works: { all: place(5), last10: place(3), last5: place(2) }, authorships: 9, researchers: 4,
     profiles: { min_works: 4, all: place(3), last10: place(2), last5: place(1) }, current_year: 2026 };
+  Object.assign(m.fields.find((f: { id: string }) => f.id === "nanofabrication"), { status: "unavailable", counts: null });
+  m.institutions = { KTH: "SE", Lund: "SE" };
   m.overlap = { works_total: 7, works_by_field_combination: { photonics: 3, "photonics+quantum": 2, quantum: 2 } };
   return m;
 }
@@ -55,6 +57,9 @@ test("a manifest that breaks the contract is refused", () => {
     ["place above total", (m) => (m.fields[1].counts.works.all.by_country.SE = 6), /not a valid count/],
     ["people above authorships", (m) => (m.fields[1].counts.researchers = 10), /more researchers/],
     ["two homes", (m) => (m.fields[1].counts.profiles.all.by_institution.Lund = 1), /home institution/],
+    ["no countries", (m) => (m.institutions = null), /no countries/],
+    ["institution without a country", (m) => delete m.institutions.KTH, /KTH has no country/],
+    ["wrong country", (m) => (m.institutions.KTH = "DK"), /do not add up to their countries/],
     ["profiles above people", (m) => (m.fields[1].counts.researchers = 2), /more profiles/],
     ["overlap", (m) => (m.overlap.works_total = 8), /add up/],
   ];
@@ -103,4 +108,20 @@ test("researchers are unique, and papers shared by researchers are one paper", (
     }
   }
   assert.ok(works.size < authorships);
+});
+
+test("photonics and nanofabrication ship real totals that the map can place", () => {
+  const m = parseShardManifest(shipped());
+  const geo = readFileSync(new URL("../src/lib/uniGeo.ts", import.meta.url), "utf8");
+  for (const [id, papers] of [["photonics", 35691], ["nanofabrication", 8567]] as const) {
+    const totals = fieldTotals(m, id, "all")!;
+    const inCorpus = Object.entries(m.overlap!.works_by_field_combination).filter(([k]) => k.split("+").includes(id));
+    assert.equal(inCorpus.reduce((sum, [, n]) => sum + n, 0), papers, "the corpus is the one the data repository describes");
+    assert.ok(totals.papers.total > 0 && totals.papers.total <= papers);
+    for (const name of Object.keys(totals.people.by_institution)) {
+      assert.ok(totals.countries.has(name) && (geo.includes(`"${name}":`) || geo.includes(` ${name}:`)), `${name} is not on the map`);
+    }
+    assert.ok(fieldTotals(m, id, "last5")!.people.total < totals.people.total);
+  }
+  assert.equal(fieldTotals(m, "quantum", "all"), null);
 });

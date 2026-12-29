@@ -54,6 +54,22 @@ export interface GeoAggregate {
   peopleSlices: DomainShares;
 }
 
+const NO_SLICES: DomainShares = { computing: 0, communication: 0, sensing: 0 };
+
+/** A place of a field that has only totals: no subfields and no citations. */
+export function aggregateOfTotals(people: number, papers: number): GeoAggregate {
+  return {
+    people,
+    papers,
+    papersDistinct: true,
+    citations: 0,
+    citationsWindowed: false,
+    slices: NO_SLICES,
+    citationSlices: NO_SLICES,
+    peopleSlices: NO_SLICES,
+  };
+}
+
 function windowedCitations(p: Person, cutoff: number): number | null {
   if (!p.yearly) return null;
   let sum = 0;

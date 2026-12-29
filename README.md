@@ -71,7 +71,8 @@ subfield IDs, names and definitions: regenerate it there, never edit it here. `s
 the contract, such as one whose subfields are not in the order of the prototype vectors.
 
 - **Quantum** uses the shares in `people_viz.json`. Outside Geo, a subfield shows the people whose strongest share it is.
-- **Photonics and Nanofabrication** have definitions only. Their subfield scores are independent similarities per paper, not
+- **Photonics and Nanofabrication** publish totals only: researchers and papers per country, institution and period, which
+  the map and its panel draw. No researcher is named, so the other views are Quantum only. Their subfield scores are independent similarities per paper, not
   memberships, so the app does not assign papers or people to those subfields.
 
 ## Deploy to S3
