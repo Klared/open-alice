@@ -1,0 +1,105 @@
+{
+  "schema_version": 1,
+  "source": {
+    "repo": "Klared/open-alice-data",
+    "commit": "42753785e549cf11049c1affbff4d5792d707f2b"
+  },
+  "prototypes": {
+    "version": "2.0.0",
+    "config_sha256": "e7fe102e5d91946714c09ca546b050f8ec79ad5489170e251af57ffeb025d73c",
+    "vectors_sha256": "0166f260c7535c23a03793599b3b567b4b0e9b9edd7ae4e16c33c96f950b3875",
+    "encoder": {
+      "model": "BAAI/bge-large-en-v1.5",
+      "revision": "d4aa6901d3a41ba39fb536a557fa166f842b0e09"
+    },
+    "order": [
+      "photonics.communication",
+      "photonics.imaging",
+      "photonics.sensing_metrology",
+      "photonics.materials_processing",
+      "nanofabrication.deposition_growth",
+      "nanofabrication.patterning_transfer",
+      "nanofabrication.characterization_metrology",
+      "nanofabrication.integration_packaging"
+    ]
+  },
+  "fields": [
+    {
+      "id": "quantum",
+      "status": "available",
+      "subfield_basis": "existing_shares",
+      "subfields": [
+        {
+          "id": "computing",
+          "name": "Quantum Computing"
+        },
+        {
+          "id": "communication",
+          "name": "Quantum Communication"
+        },
+        {
+          "id": "sensing",
+          "name": "Quantum Sensing and Metrology"
+        }
+      ],
+      "counts": null
+    },
+    {
+      "id": "photonics",
+      "status": "unavailable",
+      "subfield_basis": "cosine_similarity",
+      "subfields": [
+        {
+          "id": "photonics.communication",
+          "name": "Communication",
+          "definition": "Using light to carry information: fibre networks, optical interconnects and free-space links."
+        },
+        {
+          "id": "photonics.imaging",
+          "name": "Imaging",
+          "definition": "Forming images with light: microscopy, optical tomography, computational imaging, cameras and displays."
+        },
+        {
+          "id": "photonics.sensing_metrology",
+          "name": "Sensing & Metrology",
+          "definition": "Measuring quantities with light: interferometry, spectroscopy and fibre sensors."
+        },
+        {
+          "id": "photonics.materials_processing",
+          "name": "Materials Processing",
+          "definition": "Using light to shape or modify materials: laser machining, photopolymerization and laser annealing."
+        }
+      ],
+      "counts": null
+    },
+    {
+      "id": "nanofabrication",
+      "status": "unavailable",
+      "subfield_basis": "cosine_similarity",
+      "subfields": [
+        {
+          "id": "nanofabrication.deposition_growth",
+          "name": "Deposition & Growth",
+          "definition": "Adding material: thin films, atomic layer deposition and epitaxy."
+        },
+        {
+          "id": "nanofabrication.patterning_transfer",
+          "name": "Patterning & Pattern Transfer",
+          "definition": "Defining patterns and transferring them into a material: lithography and etching."
+        },
+        {
+          "id": "nanofabrication.characterization_metrology",
+          "name": "Characterization & Metrology",
+          "definition": "Measuring what was fabricated: thin film metrology, defect inspection and surface analysis."
+        },
+        {
+          "id": "nanofabrication.integration_packaging",
+          "name": "Integration & Packaging",
+          "definition": "Combining and protecting fabricated parts: wafer bonding, chip integration and encapsulation."
+        }
+      ],
+      "counts": null
+    }
+  ],
+  "overlap": null
+}
