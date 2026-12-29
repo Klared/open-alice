@@ -18,7 +18,7 @@ import { CoPatentsContext } from "../../state/CoPatentsContext";
 import CountryFlag from "../GeoView/CountryFlag";
 import { useScopeHover } from "../../state/scopeHoverContext";
 import ResearchPath from "./ResearchPath";
-import { shardPapers, type ShardField } from "../../lib/shards";
+import { shardCount, type ShardField } from "../../lib/shards";
 import { dominantDomainOf } from "../../lib/ternary";
 import "./Colophon.css";
 
@@ -148,12 +148,11 @@ export default function Colophon({ people, paperCounts, shardField }: ColophonPr
     return considered.length - drawn.length;
   }, [state.mapMode, filtering, scopedPeople, drawn]);
 
-  // A field without researcher data still knows its papers, once their totals are exported.
+  // A field without researcher data still knows its size, once their totals are exported.
   const country = state.scope.startsWith("country:") ? state.scope.slice("country:".length) : undefined;
-  const fieldPapers = shardPapers(shardField, state.timeWindow, {
-    country,
-    institution: isGeoScope(state.scope) ? undefined : state.scope,
-  });
+  const place = { country, institution: isGeoScope(state.scope) ? undefined : state.scope };
+  const fieldPapers = shardCount("works", shardField, state.timeWindow, place);
+  const fieldPeople = shardCount("profiles", shardField, state.timeWindow, place);
 
   return (
     <div className="colophon" ref={rootRef}>
@@ -265,7 +264,13 @@ export default function Colophon({ people, paperCounts, shardField }: ColophonPr
         </div>
         <div className="nums">
           {state.shard !== "quantum" ? (
-            <span>{fieldPapers == null ? "No data for this field yet" : <><AnimatedNumber value={fieldPapers} /> papers</>}</span>
+            fieldPapers == null || fieldPeople == null ? (
+              <span>No data for this field yet</span>
+            ) : (
+              <>
+                <span><AnimatedNumber value={fieldPeople} /> people</span> · <span><AnimatedNumber value={fieldPapers} /> papers</span>
+              </>
+            )
           ) : patents ? (
             <>
               <span><AnimatedNumber value={patents.holders} /> patent {patents.holders === 1 ? "holder" : "holders"}</span> ·{" "}

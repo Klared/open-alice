@@ -2,7 +2,7 @@
   "schema_version": 1,
   "source": {
     "repo": "Klared/open-alice-data",
-    "commit": "42753785e549cf11049c1affbff4d5792d707f2b"
+    "commit": "5733dc7e3b14c628b1c8090add1eef582bddce8e"
   },
   "prototypes": {
     "version": "2.0.0",

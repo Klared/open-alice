@@ -33,8 +33,10 @@ export interface ShardCounts {
   works: { all: PlaceCounts; last5: PlaceCounts; last10: PlaceCounts };
   /** Author slots on those papers: one person on three papers is three. */
   authorships: number;
-  /** Distinct authors, by canonical ID. */
+  /** Distinct authors, by canonical ID, with at least one of those papers. */
   researchers: number;
+  /** The researchers the app would show: at least min_works papers, each at one institution. */
+  profiles: { min_works: number; all: PlaceCounts; last5: PlaceCounts; last10: PlaceCounts };
   current_year: number;
 }
 
@@ -103,12 +105,21 @@ function checkPlaces(value: unknown, where: string): asserts value is PlaceCount
 }
 
 function checkCounts(value: unknown, where: string): asserts value is ShardCounts {
-  check(isObject(value) && isObject(value.works), `${where} has no paper counts`);
-  for (const window of ["all", "last10", "last5"]) checkPlaces(value.works[window], `${where}, ${window}`);
-  const works = value.works as unknown as ShardCounts["works"];
-  check(works.last5.total <= works.last10.total && works.last10.total <= works.all.total, `${where}: periods do not nest`);
+  check(isObject(value), `${where} has no counts`);
+  for (const kind of ["works", "profiles"] as const) {
+    const counts = value[kind];
+    check(isObject(counts), `${where} has no ${kind}`);
+    for (const window of ["all", "last10", "last5"]) checkPlaces(counts[window], `${where} ${kind}, ${window}`);
+    const { all, last10, last5 } = counts as unknown as ShardCounts["works"];
+    check(last5.total <= last10.total && last10.total <= all.total, `${where} ${kind}: periods do not nest`);
+  }
+  const profiles = value.profiles as unknown as ShardCounts["profiles"];
+  check(isCount(profiles.min_works), `${where} does not say how many papers a researcher needs`);
+  const homes = Object.values(profiles.all.by_institution).reduce((a, b) => a + b, 0);
+  check(homes === profiles.all.total, `${where}: a researcher has no home institution, or several`);
   check(isCount(value.authorships) && isCount(value.researchers) && isCount(value.current_year), `${where} has incomplete counts`);
   check(value.researchers <= value.authorships, `${where} has more researchers than authorships`);
+  check(profiles.all.total <= value.researchers, `${where} has more profiles than researchers`);
 }
 
 /** Returns the manifest if it keeps the contract, and throws otherwise: a wrong file must not be half used. */
@@ -152,14 +163,15 @@ export function parseShardManifest(json: unknown): ShardManifest {
   return json as unknown as ShardManifest;
 }
 
-/** The papers of a field in one place and period, or null when they were not exported. */
-export function shardPapers(
+/** The papers or researchers of a field in one place and period, or null when they were not exported. */
+export function shardCount(
+  kind: "works" | "profiles",
   field: ShardField | undefined,
   window: "all" | "last5" | "last10",
   place: { country?: string; institution?: string } = {},
 ): number | null {
   if (!field?.counts) return null;
-  const counts = field.counts.works[window];
+  const counts = field.counts[kind][window];
   if (place.institution) return counts.by_institution[place.institution] ?? 0;
   if (place.country) return counts.by_country[place.country] ?? 0;
   return counts.total;

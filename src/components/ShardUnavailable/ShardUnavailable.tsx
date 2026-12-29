@@ -23,7 +23,7 @@ export default function ShardUnavailable({ shard, field, error }: { shard: Shard
       <h1 id="shard-unavailable-title">{name} has no researcher data yet</h1>
       <p>
         {field?.counts
-          ? "Only paper totals have been published for this field. Researchers and places cannot be shown yet."
+          ? "Only totals have been published for this field, so its researchers cannot be shown yet."
           : "The papers of this field have not been published to the app, so there is nothing to map yet."}
       </p>
       {error && <p role="alert">The description of this field could not be loaded.</p>}

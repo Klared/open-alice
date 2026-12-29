@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
-import { SHARD_IDS, paperCountsForSubfield, parseShardManifest, shardPapers } from "../src/lib/shards.ts";
+import { SHARD_IDS, paperCountsForSubfield, parseShardManifest, shardCount } from "../src/lib/shards.ts";
 import type { PaperCounts } from "../src/types/index.ts";
 
 const DATA = new URL("../public/data/", import.meta.url);
@@ -13,7 +13,8 @@ function withCounts() {
   const m = shipped();
   const photonics = m.fields.find((f: { id: string }) => f.id === "photonics");
   photonics.status = "counts_only";
-  photonics.counts = { works: { all: place(5), last10: place(3), last5: place(2) }, authorships: 9, researchers: 4, current_year: 2026 };
+  photonics.counts = { works: { all: place(5), last10: place(3), last5: place(2) }, authorships: 9, researchers: 4,
+    profiles: { min_works: 4, all: place(3), last10: place(2), last5: place(1) }, current_year: 2026 };
   m.overlap = { works_total: 7, works_by_field_combination: { photonics: 3, "photonics+quantum": 2, quantum: 2 } };
   return m;
 }
@@ -53,6 +54,8 @@ test("a manifest that breaks the contract is refused", () => {
     ["missing counts", (m) => (m.fields[1].counts = null), /promises counts/],
     ["place above total", (m) => (m.fields[1].counts.works.all.by_country.SE = 6), /not a valid count/],
     ["people above authorships", (m) => (m.fields[1].counts.researchers = 10), /more researchers/],
+    ["two homes", (m) => (m.fields[1].counts.profiles.all.by_institution.Lund = 1), /home institution/],
+    ["profiles above people", (m) => (m.fields[1].counts.researchers = 2), /more profiles/],
     ["overlap", (m) => (m.overlap.works_total = 8), /add up/],
   ];
   parseShardManifest(withCounts());
@@ -66,10 +69,11 @@ test("a manifest that breaks the contract is refused", () => {
 test("papers of a field follow place and period, and unknown is not zero", () => {
   const m = parseShardManifest(withCounts());
   const photonics = m.fields.find((f) => f.id === "photonics");
-  assert.equal(shardPapers(photonics, "all"), 5);
-  assert.equal(shardPapers(photonics, "last5", { country: "SE" }), 2);
-  assert.equal(shardPapers(photonics, "all", { institution: "Lund" }), 0);
-  assert.equal(shardPapers(m.fields.find((f) => f.id === "nanofabrication"), "all"), null);
+  assert.equal(shardCount("works", photonics, "all"), 5);
+  assert.equal(shardCount("works", photonics, "last5", { country: "SE" }), 2);
+  assert.equal(shardCount("works", photonics, "all", { institution: "Lund" }), 0);
+  assert.equal(shardCount("profiles", photonics, "last10", { country: "SE" }), 2);
+  assert.equal(shardCount("works", m.fields.find((f) => f.id === "nanofabrication"), "all"), null);
 });
 
 test("subfield paper counts are the distinct counts of that subfield", () => {
