@@ -5,20 +5,19 @@ import type { MapMode, Person } from "../../types";
 import { isGeoScope, universityCountryMap } from "../../lib/institutions";
 import { taxScopeAllowed } from "../../lib/taxonomy";
 import { isScatterMode } from "../../lib/representation";
+import ViewIcon from "./ViewIcon";
 import "./Rail.css";
 
 // Every way of looking at the data, in the order of the geographic story:
 // where (Geo), what (Disciplines), how (Axes), which domains (Domains), who (List).
-const VIEWS: { key: MapMode; label: string; icon: string }[] = [
-  { key: "geo", label: "Geo", icon: "ph-map-trifold" },
-  { key: "taxonomy", label: "Disciplines", icon: "ph-tree-structure" },
-  { key: "cartesian", label: "Axes", icon: "ph-crosshair" },
-  { key: "domains", label: "Domains", icon: "ph-triangle" },
-  { key: "list", label: "List", icon: "ph-list" },
+const VIEWS: { key: MapMode; label: string }[] = [
+  { key: "geo", label: "Geo" },
+  { key: "taxonomy", label: "Disciplines" },
+  { key: "cartesian", label: "Axes" },
+  { key: "domains", label: "Domains" },
+  { key: "list", label: "List" },
 ];
 
-// Four subfields make a square instead of a triangle.
-const FIELD_VIEWS = VIEWS.map((v) => (v.key === "domains" ? { ...v, icon: "ph-diamond" } : v));
 
 /** Quantum's wheel covers fewer places than its other views; the other fields have one for every place. */
 function viewAllowed(key: MapMode, scope: string, quantum: boolean): boolean {
@@ -68,7 +67,6 @@ export default function Rail({ people, fieldCountries }: RailProps) {
   const [openMenu, setOpenMenu] = useState<"view" | "config" | null>(null);
   const uniCountry = useMemo(() => fieldCountries ?? universityCountryMap(people), [fieldCountries, people]);
   const quantum = fieldCountries == null;
-  const views = quantum ? VIEWS : FIELD_VIEWS;
   const viewBtnRef = useRef<HTMLButtonElement>(null);
   const configBtnRef = useRef<HTMLButtonElement>(null);
 
@@ -98,7 +96,7 @@ export default function Rail({ people, fieldCountries }: RailProps) {
   // Patent holders and the primary domain are only known for Quantum.
   const hasConfig = state.mapMode === "taxonomy" || (quantum && scatter);
 
-  const active = views.find((v) => v.key === state.mapMode);
+  const active = VIEWS.find((v) => v.key === state.mapMode);
 
   return (
     <>
@@ -121,7 +119,7 @@ export default function Rail({ people, fieldCountries }: RailProps) {
         {openMenu === "view" && (
           <Popout id="rail-views" anchorRef={viewBtnRef} placement="below" className="view-menu glass-panel">
             <div role="menu" aria-label="Views">
-              {views.map((v) => {
+              {VIEWS.map((v) => {
                 const allowed = viewAllowed(v.key, state.scope, quantum);
                 const current = v.key === state.mapMode;
                 return (
@@ -139,7 +137,7 @@ export default function Rail({ people, fieldCountries }: RailProps) {
                       setOpenMenu(null);
                     }}
                   >
-                    <i className={"ph-light " + v.icon} aria-hidden="true" />
+                    <ViewIcon mode={v.key} />
                   </button>
                 );
               })}

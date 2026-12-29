@@ -231,7 +231,7 @@ export default function ScopePanel({ people, paperCounts, universityCountries, t
 
   // Folding is staged so the panel never moves at both ends at once: the list
   // first closes up into the title, which stays put, then the title slides
-  // up into its corner. Opening runs the same two steps backwards.
+  // up into its corner and is gone. Opening runs the same two steps backwards.
   const [stage, setStage] = useState<FoldStage>(folded ? "folded" : "open");
   if (folded && (stage === "open" || stage === "unfolding")) setStage("folding");
   if (!folded && (stage === "folded" || stage === "folding")) setStage("unfolding");
@@ -274,7 +274,7 @@ export default function ScopePanel({ people, paperCounts, universityCountries, t
   const atCorner = stage === "folded";
   const style = {
     "--panel-right": `${PANEL_RIGHT}px`,
-    // Open, the panel is centred on the right; folded, it waits under the cog.
+    // Open, the panel is centred on the right; folded, it is out of sight under the cog.
     top: atCorner ? PANEL_FOLDED_TOP : Math.max(PANEL_FOLDED_TOP, (viewportHeight - openHeight) / 2),
     width: atCorner ? PANEL_FOLDED_WIDTH : PANEL_WIDTH,
     height: heights ? (stage === "open" ? openHeight : closedHeight) : undefined,
@@ -290,7 +290,28 @@ export default function ScopePanel({ people, paperCounts, universityCountries, t
     return null;
   };
 
+  // Closing removes the button that was pressed, so the keyboard's place moves to the one that undoes it.
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const reopenRef = useRef<HTMLButtonElement>(null);
+  const moveFocus = useRef(false);
+  const setClosed = (minimized: boolean) => {
+    moveFocus.current = true;
+    dispatch({ type: "SET_PANEL_MINIMIZED", minimized });
+  };
+  useEffect(() => {
+    if (!moveFocus.current) return;
+    moveFocus.current = false;
+    (folded ? reopenRef : closeRef).current?.focus({ preventScroll: true });
+  }, [folded]);
+
   return (
+    <>
+    {folded && (
+      <button ref={reopenRef} type="button" className="rail-btn panel-return-eye" aria-label="Open the panel" onClick={() => setClosed(false)}>
+        <i className="ph-light ph-eye-closed" aria-hidden="true" />
+        <i className="ph-light ph-eye" aria-hidden="true" />
+      </button>
+    )}
     <aside
       ref={panelRef}
       className="scope-panel glass-panel"
@@ -302,14 +323,14 @@ export default function ScopePanel({ people, paperCounts, universityCountries, t
       <div className="scope-panel-head" ref={headRef}>
         <ScopeTitle label={labelForScope(scope)} />
         <button
+          ref={closeRef}
           type="button"
           className="scope-fold"
-          aria-expanded={!folded}
-          aria-label={folded ? "Open the panel" : "Fold the panel"}
-          onClick={() => dispatch({ type: "SET_PANEL_MINIMIZED", minimized: !folded })}
+          aria-label="Close the panel"
+          onClick={() => setClosed(true)}
         >
           <svg viewBox="0 0 16 16" aria-hidden="true">
-            {folded ? <path d="M6 4h6v6M12 4 4 12" /> : <path d="M10 12H4V6M4 12l8-8" />}
+            <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" />
           </svg>
         </button>
       </div>
@@ -432,5 +453,6 @@ export default function ScopePanel({ people, paperCounts, universityCountries, t
         )}
       </div>
     </aside>
+    </>
   );
 }

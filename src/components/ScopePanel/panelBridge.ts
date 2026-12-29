@@ -15,7 +15,9 @@ export function takePanelRect(): DOMRect | null {
 const panelElement = () => document.querySelector<HTMLElement>(".scope-panel");
 export const scopePanelRef = {
   get current(): HTMLDivElement | null {
-    return panelElement() as HTMLDivElement | null;
+    // Closed, it is out of sight and in nobody's way.
+    const panel = panelElement();
+    return panel?.dataset.stage === "folded" ? null : (panel as HTMLDivElement | null);
   },
 };
 export function setPanelObscured(obscured: boolean): void {

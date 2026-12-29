@@ -2,7 +2,7 @@
 // clear of it (the Disciplines wheel, pinned cards, camera fits).
 export const PANEL_WIDTH = 300;
 export const PANEL_RIGHT = 32;
-/** Folded, the panel is a title-only tab in the top-right corner, under the cog. */
+/** Closing, the panel leaves towards the top-right corner, where the eye that brings it back stands under the cog. */
 export const PANEL_FOLDED_TOP = 96;
 const GAP = 16;
 
