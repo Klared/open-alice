@@ -50,7 +50,8 @@
   border-top: 0;
 }
 
-.patent-row a {
+.patent-row a,
+.patent-row .patent-unlinked {
   color: var(--ink);
   text-decoration: none;
   font-size: 12.5px;

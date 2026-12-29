@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useAppState } from "../../state/AppState";
 import type { Person, PaperCounts, TimeWindow } from "../../types";
 import {
@@ -13,7 +13,8 @@ import {
 import { AnimatedNumber } from "../AnimatedNumber";
 import { filterByTimeWindow, paperCountsForWindow, timeWindowCutoff } from "../../lib/people";
 import { drawnPeople, isScatterMode } from "../../lib/representation";
-import { isPatentHolder, patentSummary } from "../../lib/patents";
+import { coPatentSummary, isPatentHolder } from "../../lib/patents";
+import { CoPatentsContext } from "../../state/CoPatentsContext";
 import CountryFlag from "../GeoView/CountryFlag";
 import { useScopeHover } from "../../state/scopeHoverContext";
 import "./Colophon.css";
@@ -28,6 +29,7 @@ export default function Colophon({ people, paperCounts }: ColophonProps) {
   const [open, setOpen] = useState(false);
   const [timeOpen, setTimeOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const coPatents = useContext(CoPatentsContext);
 
   const uniCountry = useMemo(() => universityCountryMap(people), [people]);
 
@@ -121,7 +123,7 @@ export default function Colophon({ people, paperCounts }: ColophonProps) {
   }, [scopedPeople, paperCounts, state.scope, state.timeWindow]);
 
   // The footer counts what the view draws, like the panel: holders and their
-  // patents with the patent filter on, and in Domains only people the
+  // co-patents with the patent filter on, and in Domains only people the
   // triangle can place. Those it cannot are named, so Axes and Domains
   // disagreeing by a few has a visible reason.
   const filtering = state.patentHolders && isScatterMode(state.mapMode);
@@ -129,7 +131,7 @@ export default function Colophon({ people, paperCounts }: ColophonProps) {
     () => drawnPeople(scopedPeople, state.mapMode, state.patentHolders),
     [scopedPeople, state.mapMode, state.patentHolders],
   );
-  const patents = useMemo(() => (filtering ? patentSummary(drawn) : null), [filtering, drawn]);
+  const patents = useMemo(() => (filtering ? coPatentSummary(drawn, coPatents) : null), [filtering, drawn, coPatents]);
   const unplaced = useMemo(() => {
     if (state.mapMode !== "domains") return 0;
     const considered = filtering ? scopedPeople.filter(isPatentHolder) : scopedPeople;
@@ -240,27 +242,10 @@ export default function Colophon({ people, paperCounts }: ColophonProps) {
             <>
               <span><AnimatedNumber value={patents.holders} /> patent {patents.holders === 1 ? "holder" : "holders"}</span> ·{" "}
               <span>
-                <AnimatedNumber value={patents.patents} /> {patents.patents === 1 ? "patent" : "patents"}
+                <AnimatedNumber value={patents.coPatents} /> {patents.coPatents === 1 ? "co-patent" : "co-patents"}
               </span>
-              {/* Said on the line, not only on hover: the sum can count a shared
-                  patent twice, and the period does not filter patents. */}
-              {!patents.distinct &&
-                (patents.unrecorded === patents.patents ? (
-                  <span className="nums-note" title="Each holder's own patent count, added up: a patent shared by two holders counts twice.">
-                    {" "}
-                    · counted per holder
-                  </span>
-                ) : (
-                  <span
-                    className="nums-note"
-                    title="Patents with a record are counted once, even when shared. These come from the counts of holders with no records, and a shared one may count twice."
-                  >
-                    {" "}
-                    · {patents.unrecorded} without record
-                  </span>
-                ))}
               {state.timeWindow !== "all" && (
-                <span className="nums-note" title="The period selects researchers active in it; their patents are counted from any year.">
+                <span className="nums-note" title="The period selects researchers active in it; their co-patents are counted from any year.">
                   {" "}
                   · any year
                 </span>
