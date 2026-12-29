@@ -52,6 +52,10 @@
   list-style: none;
 }
 
+.shard-unavailable h2 + p {
+  margin-bottom: 10px;
+}
+
 .shard-unavailable li {
   padding: 10px 0;
   border-top: 1px solid var(--line-soft);
@@ -60,6 +64,12 @@
 .shard-unavailable li b {
   font-weight: 600;
   color: var(--ink);
+}
+
+.shard-unavailable .shard-size {
+  float: right;
+  font: 400 11px/1.9 var(--mono);
+  color: var(--ink-faint);
 }
 
 .shard-unavailable li ul {

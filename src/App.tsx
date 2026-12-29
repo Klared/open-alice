@@ -35,7 +35,7 @@ function AppInner() {
   const shardField = manifest?.fields.find((f) => f.id === state.shard);
 
   // Photonics and Nanofabrication publish totals only: enough for the map, not for the views that draw single people.
-  const totals = useMemo(() => fieldTotals(manifest, state.shard, state.timeWindow), [manifest, state.shard, state.timeWindow]);
+  const totals = useMemo(() => fieldTotals(manifest, state.shard, state.timeWindow, state.niche), [manifest, state.shard, state.timeWindow, state.niche]);
   const onlyTotals = totals != null && isGeoScope(state.scope);
 
   const universityCountries = useMemo(() => (dataset ? universityCountryMap(dataset.people) : new Map<string, string>()), [dataset]);

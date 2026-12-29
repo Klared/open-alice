@@ -42,6 +42,8 @@ export interface AppState {
    * other views show the people whose strongest subfield it is. It belongs to its
    * field, so it is cleared with the field and kept across places, periods and views. */
   subfield: keyof DomainShares | null;
+  /** The same for the other fields: the ID of a subfield in the shard manifest. */
+  niche: string | null;
 }
 
 // The few display choices worth keeping between visits. Scope, search, the
@@ -117,6 +119,7 @@ function baseInitialState(): AppState {
     fieldLabelsRequest: 0,
     shard: "quantum",
     subfield: null,
+    niche: null,
   };
 }
 
@@ -156,6 +159,7 @@ type Action =
   | { type: "FIELD_LABELS_SHOWN"; shown: boolean }
   | { type: "SET_SHARD"; shard: ShardId }
   | { type: "SET_SUBFIELD"; subfield: keyof DomainShares | null }
+  | { type: "SET_NICHE"; niche: string | null }
   | { type: "REVEAL_PERSON" }
   | { type: "RESTORE"; state: AppState };
 
@@ -243,6 +247,7 @@ function reducer(state: AppState, action: Action): AppState {
         shard: action.shard,
         mapMode: action.shard === "quantum" ? nextMapMode(state.mapMode, state.scope) : state.mapMode,
         subfield: null,
+        niche: null,
         pinnedPersonId: null,
         focusPersonId: null,
         explorerPersonId: null,
@@ -250,10 +255,12 @@ function reducer(state: AppState, action: Action): AppState {
         searchOpen: false,
       };
     case "SET_SUBFIELD":
-      // Only Quantum has data its people can be told apart by.
+      // Only Quantum has data its people can be told apart by; the other fields have totals (SET_NICHE).
       if (action.subfield === state.subfield || state.shard !== "quantum") return state;
       // The list keeps an open row, as it does for its other filters.
       return { ...state, subfield: action.subfield, pinnedPersonId: state.mapMode === "list" ? state.pinnedPersonId : null };
+    case "SET_NICHE":
+      return action.niche === state.niche || state.shard === "quantum" ? state : { ...state, niche: action.niche };
     case "REVEAL_PERSON":
       // The researcher just asked for is outside the picked subfield: widen to the whole field, keep them.
       return state.subfield ? { ...state, subfield: null } : state;

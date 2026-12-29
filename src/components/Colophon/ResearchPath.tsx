@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import { DOMAIN_LABELS, DOMAIN_ORDER } from "../../lib/geoAggregate";
-import { SHARD_IDS, SHARD_LABELS, type ShardId } from "../../lib/shards";
+import { SHARD_IDS, SHARD_LABELS, type ShardId, type ShardField } from "../../lib/shards";
 import { useAppState } from "../../state/AppState";
 import ScopeLabel from "./ScopeLabel";
 import "./ResearchPath.css";
@@ -80,6 +80,8 @@ function animateDescent(path: HTMLElement): (() => void) | undefined {
 }
 
 interface ResearchPathProps {
+  /** The shard manifest entry of the field, which names the subfields of all but Quantum. */
+  field: ShardField | undefined;
   open: boolean;
   onOpen: (open: boolean) => void;
 }
@@ -89,11 +91,15 @@ interface ResearchPathProps {
  * view. At the top the name opens the list of fields; under a subfield it
  * leads back up. Subfields themselves are picked in the views' colour bars.
  */
-export default function ResearchPath({ open, onOpen }: ResearchPathProps) {
+export default function ResearchPath({ field, open, onOpen }: ResearchPathProps) {
   const { state, dispatch } = useAppState();
   const root = useRef<HTMLDivElement>(null);
   const rootName = useRef<HTMLButtonElement>(null);
-  const { shard, subfield } = state;
+  const { shard } = state;
+  // The step below the field: a Quantum domain, or a subfield the manifest names.
+  const options = shard === "quantum" ? DOMAIN_ORDER.map((id) => ({ id: id as string, name: DOMAIN_LABELS[id] })) : (field?.subfields ?? []);
+  const position = options.findIndex((o) => o.id === (shard === "quantum" ? state.subfield : state.niche));
+  const subfield = position < 0 ? null : options[position].id;
   const label = SHARD_LABELS[shard];
 
   // Only a step down plays. Going back up is immediate, as in the sketch, and
@@ -136,7 +142,7 @@ export default function ResearchPath({ open, onOpen }: ResearchPathProps) {
             e.stopPropagation();
             if (subfield) {
               onOpen(false);
-              dispatch({ type: "SET_SUBFIELD", subfield: null });
+              dispatch(shard === "quantum" ? { type: "SET_SUBFIELD", subfield: null } : { type: "SET_NICHE", niche: null });
             } else onOpen(!open);
           }}
         >
@@ -146,7 +152,7 @@ export default function ResearchPath({ open, onOpen }: ResearchPathProps) {
       </span>
       {subfield && (
         <span className="path-subfield" aria-current="true">
-          <ScopeLabel label={DOMAIN_LABELS[subfield]} position={DOMAIN_ORDER.indexOf(subfield)} />
+          <ScopeLabel label={options[position].name} position={position} />
         </span>
       )}
       {open && !subfield && (

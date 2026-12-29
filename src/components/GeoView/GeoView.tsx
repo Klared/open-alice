@@ -16,7 +16,7 @@ import { UNI_GEO } from "../../lib/uniGeo";
 import { personPaperCountForWindow } from "../../lib/people";
 import { CITY_COUNTRY, CITY_FAN, CITY_UNIS } from "../../lib/cityGeo";
 import ScopeLabel from "../Colophon/ScopeLabel";
-import { SHARD_COLORS, SHARD_LABELS, type FieldTotals, type PlaceCounts } from "../../lib/shards";
+import { SHARD_LABELS, type FieldTotals, type PlaceCounts } from "../../lib/shards";
 import { DOMAIN_LABELS, DOMAIN_ORDER, DOMAIN_SHADES, aggregateGeo, aggregateOfTotals, type GeoAggregate } from "../../lib/geoAggregate";
 import { DOMAIN_COLORS_VIVID } from "../../lib/ternary";
 import nordicsGeoRaw from "../../data/nordicsGeo.json";
@@ -177,23 +177,15 @@ function weightsOfTotals(people: PlaceCounts, papers: PlaceCounts, metric: GeoSi
   }));
 }
 
-/** Heads the panel for a field without subfield amounts: its size in the scope, and a line that cannot be split. */
-function FieldLine({ label, value, metric, colour }: { label: string; value: number; metric: GeoSizeMetric; colour: string }) {
-  return (
-    <div className="geo-domain-mix">
-      <div className="geo-domain-mix-line">
-        <ScopeLabel label={label} />
-        <span>
-          <AnimatedNumber value={value} /> {metric}
-        </span>
-      </div>
-      <div className="geo-domain-segments" data-explored aria-hidden="true">
-        <div className="geo-domain-segment geo-field-line" data-start data-end>
-          <span style={{ background: colour }} />
-        </div>
-      </div>
-    </div>
-  );
+const scopeCount = (counts: PlaceCounts, country: string | null) => (country ? (counts.by_country[country] ?? 0) : counts.total);
+
+/** What a reader has to know about subfield numbers: they overlap, and some are likely too low. */
+function nicheNote({ niches, niche }: FieldTotals): string | undefined {
+  if (!niches.length) return undefined;
+  const test = niches.find((n) => n.id === niche)?.test;
+  if (!test) return "Provisional. A paper can be in several subfields, or in none.";
+  const found = `Provisional. The rule found ${test.both} of ${test.tagged} test papers of this subfield`;
+  return test.both * 2 < test.tagged ? `${found}, so the count is likely too low.` : `${found}.`;
 }
 
 interface HoverCard {
@@ -274,28 +266,43 @@ function PieGlyph({
   );
 }
 
+interface Segment<Id extends string> {
+  id: Id;
+  label: string;
+  colour: string;
+  value: number;
+}
+
 /**
  * The scope's domain mix at the top of the scope panel: one line naming what
  * the places are compared by and its total, and a line split by domain.
  * Pointing at a segment brings out that domain's colour on the map; clicking
  * redraws the heat from the amounts in that domain, the segment grows to the whole line, and the panel
  * ranks the places by it. Clicking the full line goes back to all domains.
+ * `total` is its own number: the subfields of Photonics and Nanofabrication overlap and leave papers out.
  */
-function DomainLine({
-  agg,
-  slicesKey,
+function DomainLine<Id extends string>({
+  segments,
+  allLabel,
+  total,
   metric,
   selected,
   onSelect,
+  colour,
+  note,
 }: {
-  agg: GeoAggregate;
-  slicesKey: "slices" | "citationSlices" | "peopleSlices";
+  segments: Segment<Id>[];
+  allLabel: string;
+  total: number;
   metric: GeoSizeMetric;
-  selected: keyof DomainShares | null;
-  onSelect: (k: keyof DomainShares | null) => void;
+  selected: Id | null;
+  onSelect: (id: Id | null) => void;
+  /** Of the whole line when there is nothing to split it by. */
+  colour?: string;
+  note?: string;
 }) {
   // Pointing at a segment only dims the others here: redrawing the map on every pointer move made it stutter.
-  const [highlight, onHighlight] = useState<keyof DomainShares | null>(null);
+  const [highlight, onHighlight] = useState<Id | null>(null);
   // Until the bar is first pointed at, and again after coming back up, its segments lift in turn to show they can be picked.
   const [explored, setExplored] = useState(selected != null);
   const [lastSelected, setLastSelected] = useState(selected);
@@ -303,19 +310,18 @@ function DomainLine({
     setLastSelected(selected);
     setExplored(selected != null);
   }
-  const value = selected ? agg[slicesKey][selected] : agg[metric];
-  const slices = agg[slicesKey];
-  const total = DOMAIN_ORDER.reduce((s, k) => s + slices[k], 0);
+  const picked = segments.find((s) => s.id === selected);
+  const sumOfParts = sum(segments, (s) => s.value);
   // A picked domain takes the whole line, even if its value here is zero, so it can always be cleared.
   // Shares sum to 1: flex-grow totals below 1 would leave part of the line empty.
-  const widthOf = (k: keyof DomainShares) => (selected ? Number(selected === k) : total > 0 ? slices[k] / total : 0);
-  const shown = DOMAIN_ORDER.filter((k) => widthOf(k) > 0);
+  const widthOf = (s: Segment<Id>) => (selected ? Number(selected === s.id) : sumOfParts > 0 ? s.value / sumOfParts : 0);
+  const shown = segments.filter((s) => widthOf(s) > 0);
   return (
     <div className="geo-domain-mix">
       <div className="geo-domain-mix-line">
-        <ScopeLabel label={selected ? DOMAIN_LABELS[selected] : "All domains"} />
+        <ScopeLabel label={picked?.label ?? allLabel} />
         <span>
-          <AnimatedNumber value={value} /> {metric}
+          <AnimatedNumber value={picked?.value ?? total} /> {metric}
         </span>
       </div>
       <div
@@ -323,41 +329,43 @@ function DomainLine({
         role="group"
         aria-label="Compare by domain"
         data-empty={shown.length === 0 || undefined}
+        style={{ "--whole": colour } as CSSProperties}
         data-explored={explored || undefined}
         onMouseLeave={() => onHighlight(null)}
       >
-        {DOMAIN_ORDER.map((k, i) => (
+        {segments.map((s, i) => (
           <button
-            key={k}
+            key={s.id}
             type="button"
             className="geo-domain-segment"
-            data-domain={k}
-            data-start={shown[0] === k || undefined}
-            data-end={shown[shown.length - 1] === k || undefined}
-            aria-label={DOMAIN_LABELS[k]}
-            aria-pressed={selected === k}
-            inert={widthOf(k) === 0}
-            style={{ flexGrow: widthOf(k), "--wave-index": i } as CSSProperties}
+            data-domain={s.id}
+            data-start={shown[0] === s || undefined}
+            data-end={shown[shown.length - 1] === s || undefined}
+            aria-label={s.label}
+            aria-pressed={selected === s.id}
+            inert={widthOf(s) === 0}
+            style={{ flexGrow: widthOf(s), "--wave-index": i } as CSSProperties}
             // Move, not enter: segments resizing under a resting pointer must not count as pointing.
             onMouseMove={() => {
               setExplored(true);
-              onHighlight(k);
+              onHighlight(s.id);
             }}
             onFocus={(e) => {
               if (!e.currentTarget.matches(":focus-visible")) return;
               setExplored(true);
-              onHighlight(k);
+              onHighlight(s.id);
             }}
             onBlur={() => onHighlight(null)}
             onClick={() => {
               onHighlight(null);
-              onSelect(selected === k ? null : k);
+              onSelect(selected === s.id ? null : s.id);
             }}
           >
-            <span style={{ background: highlight == null || highlight === k ? DOMAIN_COLORS_VIVID[k] : PANEL_DIM_FILL }} />
+            <span style={{ background: highlight == null || highlight === s.id ? s.colour : PANEL_DIM_FILL }} />
           </button>
         ))}
       </div>
+      {note && <p className="geo-domain-note">{note}</p>}
     </div>
   );
 }
@@ -817,8 +825,8 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
             nodes={heatNodes}
             reference={reference}
             order={DOMAIN_ORDER}
-            colour={totals ? SHARD_COLORS[totals.id] : state.subfield ? DOMAIN_COLORS_VIVID[state.subfield] : undefined}
-            unit={totals ? `${SHARD_LABELS[totals.id]} ${geoSizeMetric}` : state.subfield ? `${DOMAIN_LABELS[state.subfield]} ${geoSizeMetric}` : geoSizeMetric}
+            colour={totals ? totals.colour : state.subfield ? DOMAIN_COLORS_VIVID[state.subfield] : undefined}
+            unit={totals ? `${totals.label} ${geoSizeMetric}` : state.subfield ? `${DOMAIN_LABELS[state.subfield]} ${geoSizeMetric}` : geoSizeMetric}
           />
         ) : countryComposition ? (
           <CountryLogos
@@ -955,16 +963,23 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
       {panelAgg && (
         <PanelHeaderSlot>
           {totals ? (
-            <FieldLine
-              label={`All ${SHARD_LABELS[totals.id].toLowerCase()}`}
-              value={panelAgg[geoSizeMetric]}
+            <DomainLine
+              key={totals.id}
+              segments={totals.niches.map((n) => ({ ...n, value: scopeCount(geoSizeMetric === "papers" ? n.papers : n.people, countryScope) }))}
+              allLabel={`All ${SHARD_LABELS[totals.id].toLowerCase()}`}
+              total={panelAgg[geoSizeMetric]}
               metric={geoSizeMetric}
-              colour={SHARD_COLORS[totals.id]}
+              selected={totals.niche}
+              onSelect={(niche) => dispatch({ type: "SET_NICHE", niche })}
+              colour={totals.colour}
+              note={nicheNote(totals)}
             />
           ) : (
             <DomainLine
-              agg={panelAgg}
-              slicesKey={panelSlicesKey}
+              key="quantum"
+              segments={DOMAIN_ORDER.map((id) => ({ id, label: DOMAIN_LABELS[id], colour: DOMAIN_COLORS_VIVID[id], value: panelAgg[panelSlicesKey][id] }))}
+              allLabel="All domains"
+              total={panelAgg[geoSizeMetric]}
               metric={geoSizeMetric}
               selected={state.subfield}
               onSelect={(subfield) => dispatch({ type: "SET_SUBFIELD", subfield })}
@@ -988,7 +1003,7 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
             <b>{fmtInt(hover.agg.people)}</b>
           </div>
           <div className="row">
-            <span>{sizeByCitations ? "Citations" : `${totals ? SHARD_LABELS[totals.id] : "Quantum"} papers`}</span>
+            <span>{sizeByCitations ? "Citations" : `${totals?.label ?? "Quantum"} papers`}</span>
             <b>{fmtInt(sizeByCitations ? hover.agg.citations : hover.agg.papers)}</b>
           </div>
           {!totals && DOMAIN_ORDER.map((k) => {
@@ -1006,7 +1021,7 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
           <div className="geo-caveat">
             {sizeByPeople
               ? totals
-                ? "Authors with at least 4 papers of the field here, each counted once."
+                ? (totals.niche ? "Authors with at least 4 papers of the field here and one or more in this subfield." : "Authors with at least 4 papers of the field here, each counted once.")
                 : "Authors in the corpus, each counted once."
               : sizeByCitations
               ? hover.agg.citationsWindowed
@@ -1025,7 +1040,7 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
             <b>{fmtInt(hover.agg.people)}</b>
           </div>
           <div className="row">
-            <span>{sizeByCitations ? "Citations" : `${totals ? SHARD_LABELS[totals.id] : "Quantum"} papers`}</span>
+            <span>{sizeByCitations ? "Citations" : `${totals?.label ?? "Quantum"} papers`}</span>
             <b>{fmtInt(sizeByCitations ? hover.agg.citations : hover.agg.papers)}</b>
           </div>
           {!totals && DOMAIN_ORDER.map((k) => {
@@ -1043,7 +1058,7 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
           <div className="geo-caveat">
             {sizeByPeople
               ? totals
-                ? "Authors with at least 4 papers of the field here, each counted once."
+                ? (totals.niche ? "Authors with at least 4 papers of the field here and one or more in this subfield." : "Authors with at least 4 papers of the field here, each counted once.")
                 : "Authors in the corpus, each counted once."
               : sizeByCitations
               ? hover.agg.citationsWindowed

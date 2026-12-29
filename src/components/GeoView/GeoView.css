@@ -899,9 +899,18 @@
   transition: flex-grow 450ms cubic-bezier(0.3, 0.7, 0.2, 1);
 }
 
-.geo-field-line {
-  flex-grow: 1;
-  cursor: default;
+/* The smallest subfields of a field with totals stay wide enough to point at. */
+.geo-domain-segments[style*="--whole"] .geo-domain-segment:not([inert]) {
+  min-width: 14px;
+}
+
+/* What the numbers of an overlapping, provisional split mean. */
+.geo-domain-note {
+  align-self: stretch;
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ink-dim);
 }
 
 .geo-domain-segment span {
@@ -957,7 +966,7 @@
   position: absolute;
   inset: 8px 0;
   border-radius: 3px;
-  background: #5f5f58;
+  background: var(--whole, #5f5f58);
 }
 
 @media (prefers-reduced-motion: reduce) {

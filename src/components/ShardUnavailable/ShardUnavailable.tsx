@@ -1,16 +1,18 @@
 import { NORDICS_SCOPE, isGeoScope, labelForScope } from "../../lib/institutions";
 import { SHARD_LABELS, type FieldTotals, type ShardField, type ShardId, type Subfield } from "../../lib/shards";
+import { fmtInt } from "../../lib/format";
 import { useAppState } from "../../state/AppState";
 import "./ShardUnavailable.css";
 
-function SubfieldList({ items }: { items: Subfield[] }) {
+function SubfieldList({ items, sizeOf }: { items: Subfield[]; sizeOf: (id: string) => string | null }) {
   return (
     <ul>
       {items.map((s) => (
         <li key={s.id}>
           <b>{s.name}</b>
+          {sizeOf(s.id) && <span className="shard-size">{sizeOf(s.id)}</span>}
           {s.definition && <p>{s.definition}</p>}
-          {s.children && <SubfieldList items={s.children} />}
+          {s.children && <SubfieldList items={s.children} sizeOf={sizeOf} />}
         </li>
       ))}
     </ul>
@@ -31,6 +33,11 @@ export default function ShardUnavailable({ shard, field, totals, error }: ShardU
   const name = SHARD_LABELS[shard];
   const country = totals?.countries.get(state.scope);
   const up = country ? "country:" + country : NORDICS_SCOPE;
+  const sizeOf = (id: string) => {
+    const niche = totals?.niches.find((n) => n.id === id);
+    if (!niche) return null;
+    return `${fmtInt(niche.people.by_institution[state.scope] ?? 0)} people · ${fmtInt(niche.papers.by_institution[state.scope] ?? 0)} papers`;
+  };
   return (
     <section className="shard-unavailable" aria-labelledby="shard-unavailable-title">
       <h1 id="shard-unavailable-title">
@@ -50,7 +57,8 @@ export default function ShardUnavailable({ shard, field, totals, error }: ShardU
       {field && (
         <>
           <h2>Subfields</h2>
-          <SubfieldList items={field.subfields} />
+          {totals != null && totals.niches.length > 0 && <p>Provisional: a paper can be in several subfields, or in none.</p>}
+          <SubfieldList items={field.subfields} sizeOf={sizeOf} />
         </>
       )}
     </section>

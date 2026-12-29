@@ -33,6 +33,18 @@ export const SHARD_COLORS: Record<Exclude<ShardId, "quantum">, string> = {
   nanofabrication: "#c2782a",
 };
 
+/** Colours of the scored subfields, by ID. One the data repository adds later is grey until it gets its own. */
+const NICHE_COLORS: Record<string, string> = {
+  "photonics.communication": "#24aa69",
+  "photonics.imaging": "#c94f8c",
+  "photonics.sensing_metrology": "#407ed2",
+  "photonics.materials_processing": "#d8873d",
+  "nanofabrication.deposition_growth": "#377cb8",
+  "nanofabrication.patterning_transfer": "#8d62ae",
+  "nanofabrication.characterization_metrology": "#219684",
+  "nanofabrication.integration_packaging": "#c75d88",
+};
+
 /** Totals of one field, without anything about single papers or people. */
 export interface ShardCounts {
   /** Distinct papers, by work ID. */
@@ -44,6 +56,24 @@ export interface ShardCounts {
   /** The researchers the app would show: at least min_works papers, each at one institution. */
   profiles: { min_works: number; all: PlaceCounts; last5: PlaceCounts; last10: PlaceCounts };
   current_year: number;
+  /** How many of the papers are in no subfield, one or several, and why the others were not assigned. */
+  works_by_subfields?: Record<string, number>;
+  /** Per subfield, the same totals. A paper or researcher can be in several, so they do not add up to the field. */
+  subfields?: Record<string, Pick<ShardCounts, "works"> & { profiles: Record<ShardWindow, PlaceCounts> }>;
+}
+
+export type ShardWindow = "all" | "last5" | "last10";
+
+/** The rule that put papers in subfields. Made in open-alice-data, shown here, never applied here. */
+export interface MembershipPolicy {
+  policy: string;
+  version: string;
+  provisional: boolean;
+  rule: string;
+  prototype_version: string;
+  scores_sha256: string;
+  /** `test`: held-out papers, how many carry the tag, how many the cutoff admits, and how many are both. */
+  subfields: Record<string, { cutoff: number; test: { papers: number; tagged: number; admitted: number; both: number } }>;
 }
 
 /**
@@ -75,6 +105,7 @@ export interface ShardManifest {
     order: string[];
   };
   fields: ShardField[];
+  membership: MembershipPolicy | null;
   /** The country of every institution in the counts; null when nothing was counted. */
   institutions: Record<string, string> | null;
   overlap: { works_total: number; works_by_field_combination: Record<string, number> } | null;
@@ -112,15 +143,51 @@ function checkPlaces(value: unknown, where: string): asserts value is PlaceCount
   }
 }
 
-function checkCounts(value: unknown, where: string): asserts value is ShardCounts {
-  check(isObject(value), `${where} has no counts`);
+const WINDOWS: readonly ShardWindow[] = ["all", "last10", "last5"];
+
+function checkPeriods(value: Json, where: string): void {
   for (const kind of ["works", "profiles"] as const) {
     const counts = value[kind];
     check(isObject(counts), `${where} has no ${kind}`);
-    for (const window of ["all", "last10", "last5"]) checkPlaces(counts[window], `${where} ${kind}, ${window}`);
+    for (const window of WINDOWS) checkPlaces(counts[window], `${where} ${kind}, ${window}`);
     const { all, last10, last5 } = counts as unknown as ShardCounts["works"];
     check(last5.total <= last10.total && last10.total <= all.total, `${where} ${kind}: periods do not nest`);
   }
+}
+
+/** Subfields overlap, so they need not add up to the field; but none can be larger than it anywhere. */
+function checkSubfieldCounts(field: ShardField, membership: unknown): void {
+  const { subfields, works_by_subfields: split, works } = field.counts!;
+  if (subfields === undefined) return;
+  check(isObject(membership) && isText(membership.version) && isObject(membership.subfields), `${field.id} has subfield counts without a membership policy`);
+  const ids = field.subfields.map((s) => s.id);
+  check(isObject(subfields) && Object.keys(subfields).length === ids.length && ids.every((id) => id in subfields), `${field.id}: the subfield counts are not those of its subfields`);
+  check(isObject(split) && Object.values(split).every(isCount), `${field.id} does not say how its papers were assigned`);
+  check(Object.values(split).reduce((a, b) => a + b, 0) === works.all.total, `${field.id}: the assigned and unassigned papers are not its papers`);
+  let memberships = 0;
+  for (const id of ids) {
+    check(isObject((membership.subfields as Json)[id]), `the membership policy does not cover ${id}`);
+    checkPeriods(subfields[id] as unknown as Json, id);
+    memberships += subfields[id].works.all.total;
+    for (const kind of ["works", "profiles"] as const) {
+      for (const window of WINDOWS) {
+        const [part, whole] = [subfields[id][kind][window], field.counts![kind][window]];
+        check(part.total <= whole.total, `${id} has more ${kind} than its field`);
+        for (const key of ["by_country", "by_institution"] as const) {
+          check(Object.entries(part[key]).every(([place, n]) => n <= (whole[key][place] ?? 0)), `${id} has more ${kind} than its field in one place`);
+        }
+      }
+    }
+  }
+  check(
+    split.several > 0 ? memberships >= split.one + 2 * split.several : memberships === split.one,
+    `${field.id}: the subfields do not hold the papers assigned to them`,
+  );
+}
+
+function checkCounts(value: unknown, where: string): asserts value is ShardCounts {
+  check(isObject(value), `${where} has no counts`);
+  checkPeriods(value, where);
   const profiles = value.profiles as unknown as ShardCounts["profiles"];
   check(isCount(profiles.min_works), `${where} does not say how many papers a researcher needs`);
   const homes = Object.values(profiles.all.by_institution).reduce((a, b) => a + b, 0);
@@ -131,7 +198,7 @@ function checkCounts(value: unknown, where: string): asserts value is ShardCount
 }
 
 /** The map adds institutions up to countries, so both have to tell the same story. */
-function checkHomes(counts: ShardCounts, institutions: unknown, where: string): void {
+function checkHomes(counts: Pick<ShardCounts, "works"> & { profiles: Record<ShardWindow, PlaceCounts> }, institutions: unknown, where: string): void {
   check(isObject(institutions), `${where} has counts, but no countries for its institutions`);
   for (const window of ["all", "last10", "last5"] as const) {
     for (const name of Object.keys(counts.works[window].by_institution)) check(isText(institutions[name]), `${where}: ${name} has no country`);
@@ -172,6 +239,8 @@ export function parseShardManifest(json: unknown): ShardManifest {
     if (field.counts !== null) {
       checkCounts(field.counts, id);
       checkHomes(field.counts, institutions, id);
+      checkSubfieldCounts(field as unknown as ShardField, json.membership);
+      for (const [sub, counts] of Object.entries(field.counts.subfields ?? {})) checkHomes(counts, institutions, sub);
     }
     check(field.status !== "counts_only" || field.counts !== null, `${id} promises counts but has none`);
   }
@@ -196,11 +265,13 @@ export function parseShardManifest(json: unknown): ShardManifest {
 export function shardCount(
   kind: "works" | "profiles",
   field: ShardField | undefined,
-  window: "all" | "last5" | "last10",
+  window: ShardWindow,
   place: { country?: string; institution?: string } = {},
+  niche: string | null = null,
 ): number | null {
-  if (!field?.counts) return null;
-  const counts = field.counts[kind][window];
+  const source = niche ? field?.counts?.subfields?.[niche] : field?.counts;
+  if (!source) return null;
+  const counts = source[kind][window];
   if (place.institution) return counts.by_institution[place.institution] ?? 0;
   if (place.country) return counts.by_country[place.country] ?? 0;
   return counts.total;
@@ -215,18 +286,42 @@ export interface FieldTotals {
   allPeople: PlaceCounts;
   allPapers: PlaceCounts;
   countries: Map<string, string>;
+  /** What the map shows: the picked subfield, or the whole field. */
+  label: string;
+  colour: string;
+  niche: string | null;
+  /** Every subfield with its own totals; empty when none were exported. They overlap. */
+  niches: { id: string; label: string; colour: string; people: PlaceCounts; papers: PlaceCounts; test: MembershipPolicy["subfields"][string]["test"] }[];
 }
 
-export function fieldTotals(manifest: ShardManifest | null, shard: ShardId, window: "all" | "last5" | "last10"): FieldTotals | null {
-  const counts = manifest?.fields.find((f) => f.id === shard)?.counts;
+export function fieldTotals(manifest: ShardManifest | null, shard: ShardId, window: ShardWindow, picked: string | null = null): FieldTotals | null {
+  const field = manifest?.fields.find((f) => f.id === shard);
+  const counts = field?.counts;
   if (shard === "quantum" || !counts || !manifest?.institutions) return null;
+  const { subfields } = counts;
+  const niches = !subfields
+    ? []
+    : field.subfields.map(({ id, name }) => ({
+        id,
+        label: name,
+        colour: NICHE_COLORS[id] ?? "#5f5f58",
+        people: subfields[id].profiles[window],
+        papers: subfields[id].works[window],
+        test: manifest.membership!.subfields[id].test,
+      }));
+  const niche = niches.find((n) => n.id === picked);
+  const shown = niche ? subfields![niche.id] : counts;
   return {
     id: shard,
-    people: counts.profiles[window],
-    papers: counts.works[window],
-    allPeople: counts.profiles.all,
-    allPapers: counts.works.all,
+    people: shown.profiles[window],
+    papers: shown.works[window],
+    allPeople: shown.profiles.all,
+    allPapers: shown.works.all,
     countries: new Map(Object.entries(manifest.institutions)),
+    label: niche?.label ?? SHARD_LABELS[shard],
+    colour: niche?.colour ?? SHARD_COLORS[shard],
+    niche: niche?.id ?? null,
+    niches,
   };
 }
 

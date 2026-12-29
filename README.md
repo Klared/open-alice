@@ -72,8 +72,9 @@ the contract, such as one whose subfields are not in the order of the prototype 
 
 - **Quantum** uses the shares in `people_viz.json`. Outside Geo, a subfield shows the people whose strongest share it is.
 - **Photonics and Nanofabrication** publish totals only: researchers and papers per country, institution and period, which
-  the map and its panel draw. No researcher is named, so the other views are Quantum only. Their subfield scores are independent similarities per paper, not
-  memberships, so the app does not assign papers or people to those subfields.
+  the map and its panel draw. No researcher is named, so the other views are Quantum only. Their subfields are provisional:
+  open-alice-data puts a paper in every subfield whose score cutoff it reaches, so a paper can be in several or in none, and
+  subfield numbers do not add up to the field. The rule and its version are under `membership` in the manifest.
 
 ## Deploy to S3
 

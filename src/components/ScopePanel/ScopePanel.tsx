@@ -339,7 +339,7 @@ export default function ScopePanel({ people, paperCounts, universityCountries, t
             </select>
           </label>
         </div>
-        <AnimatedRosterList period={state.timeWindow + (filterHolders ? ":holders" : "") + (domain ? `:${domain}` : "")} sort={sort} contextKey={`${scope}:${query}`}>
+        <AnimatedRosterList period={state.timeWindow + (filterHolders ? ":holders" : "") + (domain ? `:${domain}` : "") + (totals ? `:${totals.id}:${totals.niche}` : "")} sort={sort} contextKey={`${scope}:${query}`}>
           <div ref={listContentRef} className="scope-roster-rows">
             {shownRows.map((row) => (
               <div

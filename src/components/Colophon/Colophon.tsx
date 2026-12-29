@@ -152,13 +152,14 @@ export default function Colophon({ people, paperCounts, shardField }: ColophonPr
   // A field without researcher data still knows its size, once their totals are exported.
   const country = state.scope.startsWith("country:") ? state.scope.slice("country:".length) : undefined;
   const place = { country, institution: isGeoScope(state.scope) ? undefined : state.scope };
-  const fieldPapers = shardCount("works", shardField, state.timeWindow, place);
-  const fieldPeople = shardCount("profiles", shardField, state.timeWindow, place);
+  const fieldPapers = shardCount("works", shardField, state.timeWindow, place, state.niche);
+  const fieldPeople = shardCount("profiles", shardField, state.timeWindow, place, state.niche);
 
   return (
     <div className="colophon" ref={rootRef}>
         <div className="brand">
           <ResearchPath
+            field={shardField}
             open={fieldOpen}
             onOpen={(next) => {
               setOpen(false);
