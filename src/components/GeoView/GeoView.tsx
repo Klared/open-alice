@@ -5,12 +5,15 @@ import { mean, sum } from "d3-array";
 import { pie as d3Pie, arc as d3Arc } from "d3-shape";
 import { useAppState } from "../../state/AppState";
 import CountryLogos from "./CountryLogos";
+import UniversityHeatmap from "./UniversityHeatmap";
+import { heatReference, overviewShift, projectInstitutions } from "./universityHeat";
 import { StudyHoverCard } from "./StudyHoverCard";
 import { studyInstitutionName } from "../../lib/studyInstitutionName";
 import { compositionFit, compositionFor } from "./countryCompositions";
-import type { DomainShares, GeoSizeMetric, Person, PaperCounts } from "../../types";
+import type { DomainShares, GeoSizeMetric, Person, PaperCounts, TimeWindow } from "../../types";
 import { COUNTRY_LABELS, COUNTRY_ORDER, universityCountryMap } from "../../lib/institutions";
 import { UNI_GEO } from "../../lib/uniGeo";
+import { personPaperCountForWindow } from "../../lib/people";
 import { CITY_COUNTRY, CITY_FAN, CITY_UNIS } from "../../lib/cityGeo";
 import { DOMAIN_LABELS, DOMAIN_ORDER, DOMAIN_SHADES, aggregateGeo, type GeoAggregate } from "../../lib/geoAggregate";
 import { DOMAIN_COLORS_VIVID } from "../../lib/ternary";
@@ -117,19 +120,49 @@ interface SceneSnapshot {
 
 const pie = d3Pie<number>().sort(null);
 
-// The Nordics intro plays the first time the view opens and never again in this
-// session: the dots pop in as a wave from Sweden, then every dot shows its hover
-// effect (same wave), and finally all of them let go at the same moment.
-let nordicsIntroPlayed = false;
-const INTRO_ARRIVE_BASE_MS = 120; // first dot (Sweden) starts popping in
-const INTRO_ARRIVE_SPAN_MS = 450; // extra delay for the farthest dot
-const INTRO_ON_BASE_MS = 900; // Sweden's hover effect switches on
-const INTRO_ON_SPAN_MS = 850; // extra delay for the farthest dot
-const INTRO_HOLD_MS = 700; // all effects stay on this long, then release together
-
 interface GeoViewProps {
   people: Person[];
   paperCounts: PaperCounts | null;
+  /** Everyone and the full-period counts: the yardstick for the heat of a shorter time window. */
+  allPeople: Person[];
+  allPaperCounts: PaperCounts | null;
+}
+
+/**
+ * What each university weighs on the heat map: the panel metric (within `domain` when one is picked, as the
+ * panel's domain line counts it) and the domain mix that colours its contours.
+ */
+function institutionWeights(
+  people: Person[],
+  countries: Map<string, string>,
+  paperCounts: PaperCounts | null,
+  window: TimeWindow,
+  metric: GeoSizeMetric,
+  domain: keyof DomainShares | null,
+) {
+  const slicesKey = metric === "citations" ? "citationSlices" : metric === "people" ? "peopleSlices" : "slices";
+  const groups = new Map<string, Person[]>();
+  people.forEach((p) => {
+    if (!countries.has(p.university)) return;
+    if (!groups.has(p.university)) groups.set(p.university, []);
+    groups.get(p.university)!.push(p);
+  });
+  return [...groups].map(([name, members]) => {
+    // aggregateGeo sums whole careers when a distinct count is missing, which would oversize a window: there a
+    // university absent from the window's counts has no papers, and without any counts the years are summed.
+    let papers = paperCounts?.by_institution?.[name];
+    let slices = paperCounts?.domain_by_institution?.[name];
+    if (window !== "all") {
+      papers ??= paperCounts ? 0 : sum(members, (p) => personPaperCountForWindow(p, window) ?? 0);
+      if (paperCounts) slices ??= { computing: 0, communication: 0, sensing: 0 };
+    }
+    const agg = aggregateGeo(members, papers, slices, window);
+    if (domain) return { name, value: agg[slicesKey][domain], mix: { [domain]: agg[slicesKey][domain] } };
+    const mix: Record<string, number> = { ...agg[slicesKey] };
+    const unknown = agg[metric] - DOMAIN_ORDER.reduce((s, k) => s + mix[k], 0);
+    if (unknown > 0.001) mix.unknown = unknown;
+    return { name, value: agg[metric], mix };
+  });
 }
 
 interface HoverCard {
@@ -158,7 +191,7 @@ interface CityGroup {
   members: UniNode[];
 }
 
-// Near-white "faded out" fill for a pie slice's non-hovered siblings in the
+// Near-white "faded out" fill for a domain segment's non-hovered siblings in the
 // aid panel — close to --paper-deep so it reads as receding into the page
 // rather than just dimming.
 const PANEL_DIM_FILL = "#e6e5de";
@@ -183,66 +216,28 @@ function sizeMetricValue(agg: GeoAggregate, metric: GeoSizeMetric): number {
   }
 }
 
-/** One node's glyph: a domain-share pie (computing/communication/sensing),
- * or a flat grey circle when none of its members have domain shares yet.
- * Two distinct modes, switched on whether `highlight` is passed at all:
- * - `highlight` omitted (map usage): plain `colors[k]` fill always — the
- *   map's own achromatic GEO_SHADES by default (deliberately quiet, see
- *   DOMAIN_SHADES's own comment).
- * - `highlight` passed, even as null (aid-panel usage): every slice stays
- *   `colors[k]` (grayscale via DOMAIN_SHADES) at rest and when it's itself
- *   the hovered one; once a domain section is hovered, only the OTHER
- *   slices crossfade to PANEL_DIM_FILL — set via `style` (not the `fill`
- *   attribute) so the CSS transition below actually animates it instead of
- *   snapping. */
+/** One map node's glyph: a domain-share pie (computing/communication/sensing)
+ * in `colors` — the map's own achromatic GEO_SHADES by default (deliberately
+ * quiet, see DOMAIN_SHADES's own comment) — or a flat grey circle when none of
+ * its members have domain shares yet. */
 function PieGlyph({
   r,
   agg,
-  highlight,
   colors = DOMAIN_SHADES,
-  slicesKey = "slices",
-  onSliceHover,
-  onSliceLeave,
-  onSliceSelect,
 }: {
   r: number;
   agg: GeoAggregate;
-  highlight?: keyof DomainShares | null;
   colors?: Record<keyof DomainShares, string>;
-  /** Which per-domain breakdown to draw from — `slices` (papers, the map's
-   * own default) or `citationSlices` (aid-panel overview when Geo is sized
-   * by citations). */
-  slicesKey?: "slices" | "citationSlices" | "peopleSlices";
-  /** Only wired up for the aid panel's own overview pie — hovering a slice
-   * there should trigger the exact same highlight as hovering its row below
-   * (see the aid-domain list). The map's per-country/university glyphs never
-   * pass these, so their slices stay non-interactive. */
-  onSliceHover?: (k: keyof DomainShares) => void;
-  onSliceLeave?: () => void;
-  /** Clicking a slice picks that domain (Nordics overview panel). */
-  onSliceSelect?: (k: keyof DomainShares) => void;
 }) {
-  const slices = agg[slicesKey];
-  const total = DOMAIN_ORDER.reduce((s, k) => s + slices[k], 0);
+  const total = DOMAIN_ORDER.reduce((s, k) => s + agg.slices[k], 0);
   if (total <= 0) return <circle r={r} className="geo-pie-fallback" />;
   const arcGen = d3Arc<{ value: number }>().innerRadius(0).outerRadius(r);
-  const arcs = pie(DOMAIN_ORDER.map((k) => slices[k]));
+  const arcs = pie(DOMAIN_ORDER.map((k) => agg.slices[k]));
   return (
     <>
       {arcs.map((a, i) => {
         const k = DOMAIN_ORDER[i];
-        const fill = highlight == null ? colors[k] : highlight === k ? DOMAIN_COLORS_VIVID[k] : PANEL_DIM_FILL;
-        return (
-          <path
-            key={k}
-            d={arcGen(a) ?? undefined}
-            className={highlight !== undefined ? "pie-slice-transition" : undefined}
-            style={{ fill, cursor: onSliceSelect || onSliceHover ? "pointer" : undefined }}
-            onMouseEnter={onSliceHover ? () => onSliceHover(k) : undefined}
-            onMouseLeave={onSliceLeave}
-            onClick={onSliceSelect ? () => onSliceSelect(k) : undefined}
-          />
-        );
+        return <path key={k} d={arcGen(a) ?? undefined} style={{ fill: colors[k] }} />;
       })}
     </>
   );
@@ -250,89 +245,72 @@ function PieGlyph({
 
 /**
  * The scope's domain mix at the top of the scope panel: one line naming what
- * the places are compared by and its total, and the pie. Pointing at a slice
- * resizes every node on the map by its amount in that domain; clicking keeps
- * it, and the panel ranks the places by it. The ring round the pie goes back
- * to all domains.
+ * the places are compared by and its total, and a line split by domain.
+ * Pointing at a segment brings out that domain's colour on the map; clicking
+ * redraws the heat from the amounts in that domain, the segment grows to the whole line, and the panel
+ * ranks the places by it. Clicking the full line goes back to all domains.
  */
-function DomainPie({
+function DomainLine({
   agg,
   slicesKey,
   metric,
-  highlight,
   selected,
-  onHighlight,
   onSelect,
 }: {
   agg: GeoAggregate;
   slicesKey: "slices" | "citationSlices" | "peopleSlices";
   metric: GeoSizeMetric;
-  highlight: keyof DomainShares | null;
   selected: keyof DomainShares | null;
-  onHighlight: (k: keyof DomainShares | null) => void;
   onSelect: (k: keyof DomainShares | null) => void;
 }) {
-  const [ringActive, setRingActive] = useState(false);
-  const toggle = (k: keyof DomainShares) => onSelect(selected === k ? null : k);
+  // Pointing at a segment only dims the others here: redrawing the map on every pointer move made it stutter.
+  const [highlight, onHighlight] = useState<keyof DomainShares | null>(null);
   const value = selected ? agg[slicesKey][selected] : agg[metric];
+  const slices = agg[slicesKey];
+  const total = DOMAIN_ORDER.reduce((s, k) => s + slices[k], 0);
+  // A picked domain takes the whole line, even if its value here is zero, so it can always be cleared.
+  // Shares sum to 1: flex-grow totals below 1 would leave part of the line empty.
+  const widthOf = (k: keyof DomainShares) => (selected ? Number(selected === k) : total > 0 ? slices[k] / total : 0);
+  const shown = DOMAIN_ORDER.filter((k) => widthOf(k) > 0);
   return (
-    <div className="geo-domain-pie">
-      <div className="geo-domain-pie-line">
+    <div className="geo-domain-mix">
+      <div className="geo-domain-mix-line">
         <span>{selected ? DOMAIN_LABELS[selected] : "All domains"}</span>
         <span>
           <AnimatedNumber value={value} /> {metric}
         </span>
       </div>
-      <svg width={124} height={124} viewBox="-62 -62 124 124" className="geo-domain-pie-svg">
-        <PieGlyph
-          r={50}
-          agg={agg}
-          slicesKey={slicesKey}
-          highlight={highlight}
-          colors={DOMAIN_COLORS_VIVID}
-          onSliceHover={onHighlight}
-          onSliceLeave={() => onHighlight(null)}
-          onSliceSelect={toggle}
-        />
-        <g
-          className="study-pie-all"
-          role="button"
-          tabIndex={0}
-          aria-label="All domains"
-          aria-pressed={selected == null}
-          data-active={ringActive || undefined}
-          onMouseEnter={() => {
-            setRingActive(true);
-            onHighlight(null);
-          }}
-          onMouseLeave={() => setRingActive(false)}
-          onFocus={() => setRingActive(true)}
-          onBlur={() => setRingActive(false)}
-          onClick={() => onSelect(null)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              onSelect(null);
-            }
-          }}
-        >
-          <circle className="study-pie-all-hit" r={59} />
-          <circle className="study-pie-all-line" r={57} />
-          <circle className="study-pie-all-sweep" r={57} pathLength={100} aria-hidden="true" />
-        </g>
-      </svg>
-      {/* The slices are pointer targets only; these give the same choice to the keyboard. */}
-      <div className="visually-hidden" role="group" aria-label="Compare by domain">
+      <div
+        className="geo-domain-segments"
+        role="group"
+        aria-label="Compare by domain"
+        data-empty={shown.length === 0 || undefined}
+        onMouseLeave={() => onHighlight(null)}
+      >
         {DOMAIN_ORDER.map((k) => (
           <button
             key={k}
             type="button"
+            className="geo-domain-segment"
+            data-domain={k}
+            data-start={shown[0] === k || undefined}
+            data-end={shown[shown.length - 1] === k || undefined}
+            aria-label={DOMAIN_LABELS[k]}
             aria-pressed={selected === k}
-            onFocus={() => onHighlight(k)}
+            inert={widthOf(k) === 0}
+            style={{ flexGrow: widthOf(k) }}
+            // Move, not enter: segments resizing under a resting pointer must not count as pointing.
+            onMouseMove={() => onHighlight(k)}
+            onFocus={(e) => {
+              if (e.currentTarget.matches(":focus-visible")) onHighlight(k);
+            }}
             onBlur={() => onHighlight(null)}
-            onClick={() => toggle(k)}
+            onClick={() => {
+              onHighlight(null);
+              onSelect(selected === k ? null : k);
+            }}
           >
-            {DOMAIN_LABELS[k]}
+            <span style={{ background: highlight == null || highlight === k ? DOMAIN_COLORS_VIVID[k] : PANEL_DIM_FILL }} />
           </button>
         ))}
       </div>
@@ -341,30 +319,25 @@ function DomainPie({
 }
 
 /** A resting grey circle that crossfades to `PieGlyph`'s domain-mix pie when
- * `showPie` is true — both stay mounted at once (opacity-only crossfade),
- * shared between CityNode's universities and the Nordics-wide country
- * nodes below so both levels get the same hover behaviour. */
+ * `showPie` is true — both stay mounted at once (opacity-only crossfade). */
 function GeoGlyph({
   r,
   displayR,
   agg,
   showPie,
   circleFill,
-  colorInside = false,
 }: {
   r: number;
   displayR: number;
   agg: GeoAggregate;
   showPie: boolean;
   circleFill: string;
-  /** On hover show the domain mix in the real domain colours, out to the full radius of the circle. */
-  colorInside?: boolean;
 }) {
   return (
     <>
       <circle className="geo-domain-circle" r={displayR} style={{ fill: circleFill, opacity: showPie ? 0 : 1 }} />
       <g className="geo-uni-pie-fade" style={{ opacity: showPie ? 1 : 0 }}>
-        <PieGlyph r={r} agg={agg} colors={colorInside ? DOMAIN_COLORS_VIVID : undefined} />
+        <PieGlyph r={r} agg={agg} />
       </g>
     </>
   );
@@ -412,7 +385,7 @@ function CityNode({
   // Labels are drawn in a separate pass above every glyph, so a later
   // bubble never paints over an earlier label.
   labelsOnly?: boolean;
-  // Offset from this city to the centre of its country, where the country's own circle sits. The
+  // Offset from this city to the centre of its country, where the city splits from. The
   // zoom transition slides the city out of (or back into) that point.
   split?: [number, number];
 }) {
@@ -479,28 +452,18 @@ function CityNode({
   );
 }
 
-export default function GeoView({ people, paperCounts }: GeoViewProps) {
+export default function GeoView({ people, paperCounts, allPeople, allPaperCounts }: GeoViewProps) {
   const { state, dispatch } = useAppState();
   // Nodes are sized by whatever the scope panel ranks by, so the map and the list agree.
   const geoSizeMetric: GeoSizeMetric = state.placeSort === "name" ? "people" : state.placeSort;
   const [hover, setHover] = useState<HoverCard | null>(null);
-  // Hovering a domain SECTION in the aid panel only — the panel's overview
-  // pie never changes size and never swaps to a specific institution's own
-  // mix (map hover stays fully separate, driving only its usual tooltip via
-  // `hover` above); this just recolors the pie's slices in place.
-  const [pointerPanelDomain, setHoveredPanelDomain] = useState<keyof DomainShares | null>(null);
   // A picked domain holds the map in that domain's sizing until it is cleared.
-  const hoveredPanelDomain = pointerPanelDomain ?? state.geoDomain;
+  const selectedDomain = state.geoDomain;
   const countryScope = state.scope.startsWith("country:") ? state.scope.slice(8) : null;
 
-  useEffect(() => {
-    setHoveredPanelDomain(null);
-  }, [countryScope]);
-
-  // Inspection is shared with the scope panel: a hovered country or university
-  // lights its row there, and a hovered row shows its node's domain mix here.
-  const { id: inspectedId, source: inspectedFrom, setHover: setInspected } = useScopeHover();
-  const fromPanel = inspectedFrom === "panel" ? inspectedId : null;
+  // A country or university hovered on the map lights its row in the scope panel. Not the reverse: rows passing
+  // under the pointer must not redraw the map.
+  const { setHover: setInspected } = useScopeHover();
   const hoverTitle = hover?.title ?? null;
   useEffect(() => {
     if (hoverTitle == null) {
@@ -585,75 +548,42 @@ export default function GeoView({ people, paperCounts }: GeoViewProps) {
         state.timeWindow,
       ),
     }));
-    const maxVal = Math.max(1, ...withAgg.map((c) => sizeMetricValue(c.agg, geoSizeMetric)));
-    // Widened output range (was [11, 30]) so the gap between small and large
-    // values reads more clearly — area still scales linearly with the value
-    // (scaleSqrt), just over a bigger spread.
-    const r = scaleSqrt().domain([0, maxVal]).range([8, 38]);
-    return withAgg.map((c) => {
-      // Norway's bubble sits just north of Oslo, not on the far-north centre of the country.
-      const anchor: [number, number] = c.cc === "NO" ? [10.75, 60.25] : geoCentroid(NORDICS_GEO[c.cc] as never);
-      const [x, y] = projection(anchor) ?? [0, 0];
-      return { ...c, r: Math.max(6, r(sizeMetricValue(c.agg, geoSizeMetric))), x, y };
-    });
-  }, [people, paperCounts, uniCountry, projection, geoSizeMetric, state.timeWindow]);
+    return withAgg;
+  }, [people, paperCounts, uniCountry, state.timeWindow]);
 
-  // ---- first-visit intro: dots appear in turn, then each shows its hover effect in turn ----------
-  const [intro, setIntro] = useState(() => !nordicsIntroPlayed && !countryScope);
-  const [introOn, setIntroOn] = useState<ReadonlySet<string>>(() => new Set());
-  // Delays radiate outward from Sweden; the far tail (Iceland) is compressed so
-  // it belongs to the same gesture instead of arriving as an afterthought.
-  const introKey = countryNodes.map((c) => `${c.cc}:${Math.round(c.x)}:${Math.round(c.y)}`).join(",");
-  const introDelays = useMemo(() => {
-    const nodes = introKey
-      ? introKey.split(",").map((s) => {
-          const [cc, x, y] = s.split(":");
-          return { cc, x: +x, y: +y };
-        })
-      : [];
-    const centre = nodes.find((n) => n.cc === "SE") ?? nodes[0];
-    if (!centre) return new Map<string, { arrive: number; on: number }>();
-    const dist = nodes.map((n) => ({ cc: n.cc, d: Math.hypot(n.x - centre.x, n.y - centre.y) }));
-    const far = Math.max(1, ...dist.map((n) => n.d));
-    return new Map(
-      dist.map(({ cc, d }) => {
-        const t = d / far;
-        const travel = Math.min(t, 0.45) + Math.max(0, t - 0.45) * 0.2;
-        return [
-          cc,
-          {
-            arrive: Math.round(INTRO_ARRIVE_BASE_MS + INTRO_ARRIVE_SPAN_MS * travel),
-            on: Math.round(INTRO_ON_BASE_MS + INTRO_ON_SPAN_MS * travel),
-          },
-        ] as const;
-      }),
-    );
-  }, [introKey]);
-  useEffect(() => {
-    if (!intro || introDelays.size === 0) return;
-    const timers: number[] = [];
-    let lastOn = 0;
-    introDelays.forEach(({ on }, cc) => {
-      lastOn = Math.max(lastOn, on);
-      timers.push(window.setTimeout(() => setIntroOn((prev) => new Set(prev).add(cc)), on));
+  // Every university with its own aggregate: the Nordics heat surface and a country's logos are drawn from these.
+  const uniAggs = useMemo(() => {
+    const byUni = new Map<string, Person[]>();
+    people.forEach((p) => {
+      if (!uniCountry.has(p.university)) return;
+      if (!byUni.has(p.university)) byUni.set(p.university, []);
+      byUni.get(p.university)!.push(p);
     });
-    timers.push(
-      window.setTimeout(() => {
-        nordicsIntroPlayed = true;
-        setIntroOn(new Set());
-        setIntro(false);
-      }, lastOn + INTRO_HOLD_MS),
-    );
-    return () => timers.forEach((t) => window.clearTimeout(t));
-  }, [intro, introDelays]);
-  // Any real interaction ends the intro for good.
-  useEffect(() => {
-    if (intro && (hover || countryScope)) {
-      nordicsIntroPlayed = true;
-      setIntroOn(new Set());
-      setIntro(false);
-    }
-  }, [intro, hover, countryScope]);
+    return [...byUni.entries()].map(([name, members]) => ({
+      name,
+      agg: aggregateGeo(members, paperCounts?.by_institution?.[name], paperCounts?.domain_by_institution?.[name], state.timeWindow),
+    }));
+  }, [people, uniCountry, paperCounts, state.timeWindow]);
+
+  const heatNodes = useMemo(() => {
+    if (countryScope) return [];
+    const values = institutionWeights(people, uniCountry, paperCounts, state.timeWindow, geoSizeMetric, state.geoDomain);
+    return projectInstitutions(values, uniCountry, projection);
+  }, [countryScope, people, uniCountry, paperCounts, state.timeWindow, geoSizeMetric, state.geoDomain, projection]);
+
+  // A shorter window is measured against the full period (same metric and domain), so it visibly shrinks.
+  const reference = useMemo(() => {
+    if (countryScope || state.timeWindow === "all") return;
+    // Citations over all time are otherwise the corpus h-index; the window counts yearly citations, so the
+    // yardstick has to count those too.
+    const full =
+      geoSizeMetric === "citations"
+        ? allPeople.map((p) => ({ ...p, quantum_h_index: sum(Object.values(p.yearly ?? {}), (y) => y.citations) }))
+        : allPeople;
+    const countries = universityCountryMap(allPeople);
+    const values = institutionWeights(full, countries, allPaperCounts, "all", geoSizeMetric, state.geoDomain);
+    return heatReference(projectInstitutions(values, countries, projection));
+  }, [countryScope, allPeople, allPaperCounts, state.timeWindow, geoSizeMetric, state.geoDomain, projection]);
 
   // Universities present in the drilled-into country, rolled up by city
   // (CITY_UNIS) so a multi-university city can collapse to one node and
@@ -720,58 +650,27 @@ export default function GeoView({ people, paperCounts }: GeoViewProps) {
     });
   }, [people, countryScope, uniCountry, paperCounts, projection, geoSizeMetric, state.timeWindow]);
 
-  // While a domain section is hovered in the aid panel, every map node's
-  // circle resizes off ITS OWN magnitude in just that domain (not its usual
-  // overall size) — scaled against the biggest domain value among whichever
-  // level is actually plotted (universities when drilled into a country,
-  // countries at the Nordics-wide view). The domain max is taken across ALL
-  // THREE domains, not just the hovered one: whichever unit is biggest
-  // overall (e.g. Sweden) would otherwise get renormalized to the range
-  // ceiling on every hover, pinning it to the same visual size no matter
-  // which domain is picked and hiding that its computing/communication/
-  // sensing totals actually differ.
+  // While a domain section is hovered in the aid panel, every city-view circle resizes off its own magnitude
+  // in just that domain, scaled against the biggest value across ALL THREE domains (not just the hovered one),
+  // so the biggest unit is not renormalised to the ceiling on every hover. The Nordics heat does the same.
   const hoverDomainMax = useMemo(() => {
-    const nodeAggs = countryScope ? cityNodes.flatMap((c) => c.members.map((m) => m.agg)) : countryNodes.map((c) => c.agg);
-    const values = nodeAggs.flatMap((agg) => DOMAIN_ORDER.map((k) => agg.slices[k]));
+    const values = cityNodes.flatMap((c) => c.members.flatMap((m) => DOMAIN_ORDER.map((k) => m.agg.slices[k])));
     return Math.max(1, ...values);
-  }, [cityNodes, countryNodes, countryScope]);
+  }, [cityNodes]);
 
   const hoverDomainScale = useMemo(() => {
-    if (!hoveredPanelDomain) return null;
-    // Close to the resting size ranges (country/uni [8,38]/[4,26]) so the
-    // hover swap doesn't blow past the map's own scale. scalePow's exponent
-    // works on the normalized (value/max) fraction, so an exponent BELOW 1
-    // (an earlier 0.18, then a mistaken 0.1) actually pushes small fractions
-    // UP toward the top of the range — e.g. exponent 0.1 puts even 1% of
-    // max at ~63% of full size — which compresses everything together
-    // instead of spreading it out. Real "more contrast than the resting
-    // scaleSqrt (exponent 0.5)" needs an exponent above 1 — but 1.4 pushed
-    // small values down too hard (most balls read as tiny). 0.7 spreads the
-    // middle out a little more than the resting scale without shrinking
-    // everything that isn't the biggest.
-    const range: [number, number] = countryScope ? [2, 26] : [4, 36];
-    return scalePow().exponent(0.7).domain([0, hoverDomainMax]).range(range);
-  }, [hoveredPanelDomain, hoverDomainMax, countryScope]);
+    if (!selectedDomain) return null;
+    // An exponent above the resting scaleSqrt's 0.5 spreads the middle out a little more.
+    return scalePow().exponent(0.7).domain([0, hoverDomainMax]).range([2, 26]);
+  }, [selectedDomain, hoverDomainMax]);
 
-  // Rank of each plotted node's OWN value in the hovered domain, biggest
-  // first (rank 0) — feeds rankFadeColor so nodes fade slightly toward
-  // paler/brighter the further down the ranking they sit, on top of the
-  // size difference above.
+  // Rank of each university's own value in the hovered domain, biggest first (rank 0) — feeds rankFadeColor.
   const hoverDomainRank = useMemo(() => {
-    if (!hoveredPanelDomain) return { rankOf: new Map<string, number>(), total: 0 };
-    const key = (agg: GeoAggregate) => agg.slices[hoveredPanelDomain];
-    if (countryScope) {
-      const flat = cityNodes.flatMap((c) => c.members);
-      const sorted = [...flat].sort((a, b) => key(b.agg) - key(a.agg));
-      const rankOf = new Map<string, number>();
-      sorted.forEach((m, i) => rankOf.set(m.name, i));
-      return { rankOf, total: sorted.length };
-    }
-    const sorted = [...countryNodes].sort((a, b) => key(b.agg) - key(a.agg));
-    const rankOf = new Map<string, number>();
-    sorted.forEach((c, i) => rankOf.set(c.cc, i));
-    return { rankOf, total: sorted.length };
-  }, [hoveredPanelDomain, countryScope, cityNodes, countryNodes]);
+    if (!selectedDomain) return { rankOf: new Map<string, number>(), total: 0 };
+    const flat = cityNodes.flatMap((c) => c.members);
+    const sorted = [...flat].sort((a, b) => b.agg.slices[selectedDomain] - a.agg.slices[selectedDomain]);
+    return { rankOf: new Map(sorted.map((m, i) => [m.name, i])), total: sorted.length };
+  }, [selectedDomain, cityNodes]);
 
   // Aid panel data — same shape at both levels: an overview aggregate, a
   // {name, agg} row per unit for the top-3-by-domain lists, and each
@@ -811,19 +710,10 @@ export default function GeoView({ people, paperCounts }: GeoViewProps) {
 
   const panelAgg = countryScope ? countryAgg : nordicsAgg;
 
-  const countryUniAgg = useMemo(() => {
-    if (!countryScope) return [] as { name: string; agg: GeoAggregate }[];
-    const byUni = new Map<string, Person[]>();
-    people.forEach((p) => {
-      if (uniCountry.get(p.university) !== countryScope) return;
-      if (!byUni.has(p.university)) byUni.set(p.university, []);
-      byUni.get(p.university)!.push(p);
-    });
-    return [...byUni.entries()].map(([name, members]) => ({
-      name,
-      agg: aggregateGeo(members, paperCounts?.by_institution?.[name], paperCounts?.domain_by_institution?.[name], state.timeWindow),
-    }));
-  }, [people, countryScope, uniCountry, paperCounts, state.timeWindow]);
+  const countryUniAgg = useMemo(
+    () => (countryScope ? uniAggs.filter((u) => uniCountry.get(u.name) === countryScope) : []),
+    [countryScope, uniAggs, uniCountry],
+  );
 
   // Whichever count reads as the map's own headline number right now — when
   // Geo is sized by citations, the aid panel/hover card switch to citations
@@ -839,9 +729,10 @@ export default function GeoView({ people, paperCounts }: GeoViewProps) {
   // change the previous scene is kept for a moment: it zooms to where it lands in the new fit while
   // fading out, and the new scene zooms in from where it would have been while fading in.
   const countryComposition = compositionFor(countryScope);
+  const inspected = (cc: string) => hover?.title === (COUNTRY_LABELS[cc] ?? cc);
   const scene = (
     <>
-        <g className="geo-land" data-intro={intro ? "" : undefined}>
+        <g className="geo-land">
           {!countryScope
             ? COUNTRY_ORDER.map((cc) => {
                 const label = COUNTRY_LABELS[cc] ?? cc;
@@ -851,10 +742,20 @@ export default function GeoView({ people, paperCounts }: GeoViewProps) {
                     key={cc}
                     className="geo-outline"
                     data-cc={cc}
-                    data-hovered={hover?.title === label || introOn.has(cc) ? "" : undefined}
+                    transform={`translate(${overviewShift(cc)},0)`}
+                    data-hovered={inspected(cc) ? "" : undefined}
                     data-hoverable={node ? "" : undefined}
                     onMouseEnter={node ? (e) => setHover({ x: e.clientX, y: e.clientY, title: label, agg: node.agg }) : undefined}
                     onMouseLeave={node ? () => setHover(null) : undefined}
+                    onClick={
+                      node
+                        ? () => {
+                            // the path unmounts with the Nordics view, so no mouseleave ever clears the hover
+                            setHover(null);
+                            dispatch({ type: "SET_SCOPE", scope: "country:" + cc });
+                          }
+                        : undefined
+                    }
                     d={outlinePaths[cc]}
                   />
                 );
@@ -863,53 +764,20 @@ export default function GeoView({ people, paperCounts }: GeoViewProps) {
         </g>
 
         {!countryScope ? (
-          <>
-            {countryNodes.map((c) => {
-              const label = COUNTRY_LABELS[c.cc] ?? c.cc;
-              const showPie = hover?.title === label || introOn.has(c.cc) || fromPanel === "country:" + c.cc;
-              const displayR = hoveredPanelDomain && hoverDomainScale ? hoverDomainScale(c.agg.slices[hoveredPanelDomain]) : c.r;
-              const circleFill = hoveredPanelDomain
-                ? rankFadeColor(DOMAIN_COLORS_VIVID[hoveredPanelDomain], hoverDomainRank.rankOf.get(c.cc) ?? 0, hoverDomainRank.total)
-                : GEO_UNI_GRAY;
-              return (
-                <g
-                  key={c.cc}
-                  className="geo-node"
-                  data-cc={c.cc}
-                  transform={`translate(${c.x},${c.y})`}
-                  onMouseEnter={(e) => setHover({ x: e.clientX, y: e.clientY, title: label, agg: c.agg })}
-                  onMouseLeave={() => setHover(null)}
-                  onClick={() => {
-                    // the clicked country node unmounts once cityNodes replaces
-                    // countryNodes, so no mouseleave ever fires to clear this —
-                    // clear it explicitly or the tooltip is stuck floating.
-                    setHover(null);
-                    dispatch({ type: "SET_SCOPE", scope: "country:" + c.cc });
-                  }}
-                >
-                  {/* inner wrapper: the zoom transition animates this, not the positioned .geo-node */}
-                  <g className="geo-node-body">
-                    <g
-                      className="geo-hover-fx"
-                      data-on={showPie ? "" : undefined}
-                      data-intro={intro ? "" : undefined}
-                      style={{ "--arrive": `${introDelays.get(c.cc)?.arrive ?? 0}ms` } as CSSProperties}
-                    >
-                      <circle className="geo-hover-halo" r={displayR + 8} />
-                      <GeoGlyph r={c.r} displayR={displayR} agg={c.agg} showPie={showPie} circleFill={circleFill} colorInside />
-                    </g>
-                  </g>
-                </g>
-              );
-            })}
-          </>
+          <UniversityHeatmap
+            nodes={heatNodes}
+            reference={reference}
+            order={DOMAIN_ORDER}
+            colour={state.geoDomain ? DOMAIN_COLORS_VIVID[state.geoDomain] : undefined}
+            unit={state.geoDomain ? `${DOMAIN_LABELS[state.geoDomain]} ${geoSizeMetric}` : geoSizeMetric}
+          />
         ) : countryComposition ? (
           <CountryLogos
             composition={countryComposition}
             fit={compositionFit(countryComposition, VIEW_W, VIEW_H)}
             projection={projection}
             institutions={countryUniAgg}
-            activeName={hover?.title ?? fromPanel}
+            activeName={hover?.title ?? null}
             onHover={(item, anchor, preferred) => setHover({ x: 0, y: 0, title: item.name, agg: item.agg, anchor, preferred })}
             onLeave={() => setHover(null)}
             onChoose={(name) => dispatch({ type: "SET_SCOPE", scope: name })}
@@ -921,11 +789,11 @@ export default function GeoView({ people, paperCounts }: GeoViewProps) {
                 key={city.city}
                 city={city}
                 split={countryCentre ? [countryCentre[0] - city.x, countryCentre[1] - city.y] : undefined}
-                hoveredName={hover?.title ?? fromPanel}
+                hoveredName={hover?.title ?? null}
                 onHoverMember={(e, node) => setHover({ x: e.clientX, y: e.clientY, title: node.name, agg: node.agg })}
                 onLeaveMember={() => setHover(null)}
                 onClickMember={(name) => dispatch({ type: "SET_SCOPE", scope: name })}
-                hoveredDomain={hoveredPanelDomain}
+                hoveredDomain={selectedDomain}
                 domainScale={hoverDomainScale}
                 domainRank={hoverDomainRank}
               />
@@ -939,7 +807,7 @@ export default function GeoView({ people, paperCounts }: GeoViewProps) {
                   onHoverMember={() => {}}
                   onLeaveMember={() => {}}
                   onClickMember={() => {}}
-                  hoveredDomain={hoveredPanelDomain}
+                  hoveredDomain={selectedDomain}
                   domainScale={hoverDomainScale}
                   domainRank={hoverDomainRank}
                   labelsOnly
@@ -977,15 +845,17 @@ export default function GeoView({ people, paperCounts }: GeoViewProps) {
   // new scene -> where it sits in the old fit (its starting pose); old scene -> where it sits in the new fit
   const zoomVars = (s: number, tx: number, ty: number): CSSProperties =>
     ({ "--s": s, "--bx": `${tx}px`, "--by": `${ty}px` }) as CSSProperties;
-  const inStyle = transition
-    ? zoomVars(transition.from.view.k / view.k, transition.from.view.tx - (transition.from.view.k / view.k) * view.tx, transition.from.view.ty - (transition.from.view.k / view.k) * view.ty)
-    : undefined;
-  const outStyle = transition
-    ? zoomVars(view.k / transition.from.view.k, view.tx - (view.k / transition.from.view.k) * transition.from.view.tx, view.ty - (view.k / transition.from.view.k) * transition.from.view.ty)
-    : undefined;
+  // Match the camera to the zoomed country's shifted position on the overview, in either direction.
+  const shift = transition?.cc ? overviewShift(transition.cc) : 0;
+  const from = transition?.from.view;
+  const fromX = (from?.tx ?? 0) + (transition?.dir === "in" ? shift : 0);
+  const toX = view.tx + (transition?.dir === "out" ? shift : 0);
+  const ratio = from ? from.k / view.k : 1;
+  const inStyle = from ? zoomVars(ratio, fromX - ratio * toX, from.ty - ratio * view.ty) : undefined;
+  const outStyle = from ? zoomVars(1 / ratio, toX - fromX / ratio, view.ty - from.ty / ratio) : undefined;
 
-  // Drilling in, the leaving Nordics scene is drawn ON TOP, so the country's circle stays visible above the
-  // new map's land until it splits; the other way round, the arriving Nordics scene is on top.
+  // Drilling in, the leaving Nordics scene is drawn ON TOP, so the Nordics heat fades out above the
+  // new map's land; the other way round, the arriving Nordics scene is on top.
   // The country's own outline is drawn by the zooming scene only: the leaving Nordics scene skips it when
   // drilling in, and the arriving one waits when drilling out.
   // leaving a country that shows logos (no bubbles to merge): the logos go at once and the zoom starts at once
@@ -1035,13 +905,11 @@ export default function GeoView({ people, paperCounts }: GeoViewProps) {
 
       {panelAgg && (
         <PanelHeaderSlot>
-          <DomainPie
+          <DomainLine
             agg={panelAgg}
             slicesKey={panelSlicesKey}
             metric={geoSizeMetric}
-            highlight={hoveredPanelDomain}
             selected={state.geoDomain}
-            onHighlight={setHoveredPanelDomain}
             onSelect={(domain) => dispatch({ type: "SET_GEO_DOMAIN", domain })}
           />
         </PanelHeaderSlot>
