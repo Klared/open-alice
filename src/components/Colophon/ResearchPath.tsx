@@ -1,15 +1,82 @@
-import { useRef } from "react";
-import { DOMAIN_LABELS } from "../../lib/geoAggregate";
+import { useLayoutEffect, useRef } from "react";
+import { DOMAIN_LABELS, DOMAIN_ORDER } from "../../lib/geoAggregate";
 import { SHARD_IDS, SHARD_LABELS, type ShardId } from "../../lib/shards";
 import { useAppState } from "../../state/AppState";
+import ScopeLabel from "./ScopeLabel";
 import "./ResearchPath.css";
 
 function Turn() {
   return (
     <svg className="research-turn" width="13" height="13" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-      <path d="M2 1.5v5a2 2 0 0 0 2 2h8M8.5 5.1 12 8.5 8.5 12" />
+      <path d="M2 1.5v5a2 2 0 0 0 2 2h8" />
+      <path d="M12 8.5 8.5 5.1M12 8.5 8.5 12" />
     </svg>
   );
+}
+
+/**
+ * One step down, ported from the OpenAlice lab's Deep Ontology sketch (MIT).
+ * The subfield takes the exact place the field's name had: the field rises and
+ * then slides out of the way, the turn is drawn, and the new name comes in.
+ * Returns what stops it, so a quick second choice never plays over the first.
+ */
+function animateDescent(path: HTMLElement): (() => void) | undefined {
+  const row = path.querySelector<HTMLElement>(".path-shard");
+  const parent = row?.querySelector<HTMLElement>(".path-name");
+  const label = path.querySelector<HTMLElement>(".path-subfield");
+  const suffix = path.parentElement?.querySelector<HTMLElement>(".place-period");
+  if (!row || !parent || !label || !suffix) return;
+  // Keeps the field's name visible until it has settled; then the stylesheet may put it away.
+  path.dataset.descending = "";
+  const from = parent.getBoundingClientRect();
+  const to = label.getBoundingClientRect();
+  const x = to.left - from.left;
+  const y = to.top - from.top;
+  const ease = "cubic-bezier(.36,0,.2,1)";
+  const rise = row.animate(
+    [
+      { transform: `translate(${x}px, ${y}px)`, easing: ease },
+      { transform: `translate(${x}px, 0)`, offset: 0.54, easing: ease },
+      { transform: "translate(0, 0)" },
+    ],
+    { duration: 460 },
+  );
+  const endRise = () => delete path.dataset.descending;
+  rise.onfinish = endRise;
+  const animations = [
+    rise,
+    suffix.animate([{ transform: `translateX(${from.width - to.width}px)` }, { transform: "translateX(0)" }], {
+      delay: 200,
+      duration: 380,
+      easing: ease,
+      fill: "backwards",
+    }),
+    label.animate([{ opacity: 0, transform: "translateX(-4px)" }, { opacity: 1, transform: "translateX(0)" }], {
+      delay: 610,
+      duration: 220,
+      easing: "cubic-bezier(.22,.7,.25,1)",
+      fill: "backwards",
+    }),
+  ];
+  // The bend first, then both sides of the arrowhead from its tip.
+  row.querySelectorAll<SVGPathElement>(".research-turn path").forEach((line, i) => {
+    const dash = Math.ceil(line.getTotalLength()) + 1 + "px";
+    animations.push(
+      line.animate(
+        [
+          { strokeDasharray: dash, strokeDashoffset: dash, opacity: 0 },
+          { opacity: 1, offset: 0.12 },
+          { strokeDasharray: dash, strokeDashoffset: "0px", opacity: 1 },
+        ],
+        { delay: i ? 605 : 460, duration: i ? 90 : 160, easing: "ease-out", fill: "backwards" },
+      ),
+    );
+  });
+  return () => {
+    rise.onfinish = null;
+    endRise();
+    animations.forEach((animation) => animation.cancel());
+  };
 }
 
 interface ResearchPathProps {
@@ -28,6 +95,16 @@ export default function ResearchPath({ open, onOpen }: ResearchPathProps) {
   const rootName = useRef<HTMLButtonElement>(null);
   const { shard, subfield } = state;
   const label = SHARD_LABELS[shard];
+
+  // Only a step down plays. Going back up is immediate, as in the sketch, and
+  // so is a page put back by the browser or opened with a subfield.
+  const previous = useRef(subfield);
+  useLayoutEffect(() => {
+    const last = previous.current;
+    previous.current = subfield;
+    if (last || !subfield || !root.current || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    return animateDescent(root.current);
+  }, [subfield]);
 
   function pick(next: ShardId) {
     onOpen(false);
@@ -69,7 +146,7 @@ export default function ResearchPath({ open, onOpen }: ResearchPathProps) {
       </span>
       {subfield && (
         <span className="path-subfield" aria-current="true">
-          {DOMAIN_LABELS[subfield]}
+          <ScopeLabel label={DOMAIN_LABELS[subfield]} position={DOMAIN_ORDER.indexOf(subfield)} />
         </span>
       )}
       {open && !subfield && (

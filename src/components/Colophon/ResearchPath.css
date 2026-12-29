@@ -15,8 +15,19 @@
   align-items: flex-start;
 }
 
+.place-period {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+/* The subfield starts exactly where the field's name did, above the totals;
+   the field uses the margin to its left. */
 .research-path[data-depth="2"] {
+  --step: 15px;
   margin-top: -20px;
+  margin-left: calc(-1 * var(--step));
 }
 
 .research-path .path-shard {
@@ -60,7 +71,9 @@
 }
 
 .research-path .path-subfield {
-  padding-left: 17px;
+  margin-left: var(--step);
+  /* Same height as the field's name, whose underline is a border. */
+  border-bottom: 1px solid transparent;
 }
 
 .research-menu button {
@@ -70,15 +83,41 @@
   text-align: left;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .research-path[data-depth="2"] .path-shard,
-  .research-path .path-subfield {
-    animation: path-in 220ms ease-out;
-  }
+/* A name rolling over to the next (ScopeLabel). */
+.scope-label {
+  position: relative;
+  display: inline-block;
+  vertical-align: bottom;
+  overflow: hidden;
+  perspective: 160px;
+  white-space: nowrap;
 }
 
-@keyframes path-in {
-  from {
+.scope-label-current {
+  display: inline-block;
+}
+
+.scope-label-outgoing {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+/* Once the step is read, the field's name steps back and only the turn stays.
+   Pointing at the path, or focusing it, brings the name back. */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  /* It stays dark while it moves, and greys once it has been read. */
+  .research-path[data-depth="2"] .path-shard {
+    transition: color 650ms ease 1.4s;
+  }
+
+  .research-path[data-depth="2"] .path-name {
+    transition: opacity 190ms ease-out;
+  }
+
+  .research-path[data-depth="2"]:not(:hover, :has(:focus-visible), [data-descending]) .path-name {
     opacity: 0;
+    transition: opacity 430ms ease-in-out 1.55s;
   }
 }

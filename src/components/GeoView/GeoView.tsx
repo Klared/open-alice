@@ -15,6 +15,7 @@ import { COUNTRY_LABELS, COUNTRY_ORDER, universityCountryMap } from "../../lib/i
 import { UNI_GEO } from "../../lib/uniGeo";
 import { personPaperCountForWindow } from "../../lib/people";
 import { CITY_COUNTRY, CITY_FAN, CITY_UNIS } from "../../lib/cityGeo";
+import ScopeLabel from "../Colophon/ScopeLabel";
 import { DOMAIN_LABELS, DOMAIN_ORDER, DOMAIN_SHADES, aggregateGeo, type GeoAggregate } from "../../lib/geoAggregate";
 import { DOMAIN_COLORS_VIVID } from "../../lib/ternary";
 import nordicsGeoRaw from "../../data/nordicsGeo.json";
@@ -265,6 +266,13 @@ function DomainLine({
 }) {
   // Pointing at a segment only dims the others here: redrawing the map on every pointer move made it stutter.
   const [highlight, onHighlight] = useState<keyof DomainShares | null>(null);
+  // Until the bar is first pointed at, and again after coming back up, its segments lift in turn to show they can be picked.
+  const [explored, setExplored] = useState(selected != null);
+  const [lastSelected, setLastSelected] = useState(selected);
+  if (lastSelected !== selected) {
+    setLastSelected(selected);
+    setExplored(selected != null);
+  }
   const value = selected ? agg[slicesKey][selected] : agg[metric];
   const slices = agg[slicesKey];
   const total = DOMAIN_ORDER.reduce((s, k) => s + slices[k], 0);
@@ -275,7 +283,7 @@ function DomainLine({
   return (
     <div className="geo-domain-mix">
       <div className="geo-domain-mix-line">
-        <span>{selected ? DOMAIN_LABELS[selected] : "All domains"}</span>
+        <ScopeLabel label={selected ? DOMAIN_LABELS[selected] : "All domains"} />
         <span>
           <AnimatedNumber value={value} /> {metric}
         </span>
@@ -285,9 +293,10 @@ function DomainLine({
         role="group"
         aria-label="Compare by domain"
         data-empty={shown.length === 0 || undefined}
+        data-explored={explored || undefined}
         onMouseLeave={() => onHighlight(null)}
       >
-        {DOMAIN_ORDER.map((k) => (
+        {DOMAIN_ORDER.map((k, i) => (
           <button
             key={k}
             type="button"
@@ -298,11 +307,16 @@ function DomainLine({
             aria-label={DOMAIN_LABELS[k]}
             aria-pressed={selected === k}
             inert={widthOf(k) === 0}
-            style={{ flexGrow: widthOf(k) }}
+            style={{ flexGrow: widthOf(k), "--wave-index": i } as CSSProperties}
             // Move, not enter: segments resizing under a resting pointer must not count as pointing.
-            onMouseMove={() => onHighlight(k)}
+            onMouseMove={() => {
+              setExplored(true);
+              onHighlight(k);
+            }}
             onFocus={(e) => {
-              if (e.currentTarget.matches(":focus-visible")) onHighlight(k);
+              if (!e.currentTarget.matches(":focus-visible")) return;
+              setExplored(true);
+              onHighlight(k);
             }}
             onBlur={() => onHighlight(null)}
             onClick={() => {

@@ -18,6 +18,7 @@ import { CoPatentsContext } from "../../state/CoPatentsContext";
 import CountryFlag from "../GeoView/CountryFlag";
 import { useScopeHover } from "../../state/scopeHoverContext";
 import ResearchPath from "./ResearchPath";
+import ScopeLabel from "./ScopeLabel";
 import { shardCount, type ShardField } from "../../lib/shards";
 import { dominantDomainOf } from "../../lib/ternary";
 import "./Colophon.css";
@@ -165,102 +166,104 @@ export default function Colophon({ people, paperCounts, shardField }: ColophonPr
               setFieldOpen(next);
             }}
           />
-          <span>/</span>{" "}
-          <span
-            className={"inst-pick" + (open ? " open" : "")}
-            tabIndex={0}
-            role="button"
-            aria-haspopup="listbox"
-            aria-expanded={open}
-            aria-label={`${labelForScope(state.scope)}: change place`}
-            onClick={(e) => {
-              e.stopPropagation();
-              setTimeOpen(false);
-              setFieldOpen(false);
-              setOpen(!open);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
+          <div className="place-period">
+            <span>/</span>
+            <span
+              className={"inst-pick" + (open ? " open" : "")}
+              tabIndex={0}
+              role="button"
+              aria-haspopup="listbox"
+              aria-expanded={open}
+              aria-label={`${labelForScope(state.scope)}: change place`}
+              onClick={(e) => {
                 e.stopPropagation();
                 setTimeOpen(false);
+                setFieldOpen(false);
                 setOpen(!open);
-              }
-            }}
-          >
-            <span>{labelForScope(state.scope)}</span>
-          </span>
-          {open && (
-            <div
-              className="inst-menu glass-panel"
-              role="listbox"
-              aria-label="Change place"
-              onClick={(e) => e.stopPropagation()}
-              onMouseLeave={() => setHover(null, "panel")}
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setTimeOpen(false);
+                  setOpen(!open);
+                }
+              }}
             >
-              {choices.map(({ scope, up }) => {
-                const cc = countryOfScope(scope);
-                return (
+              <ScopeLabel label={labelForScope(state.scope)} />
+            </span>
+            {open && (
+              <div
+                className="inst-menu glass-panel"
+                role="listbox"
+                aria-label="Change place"
+                onClick={(e) => e.stopPropagation()}
+                onMouseLeave={() => setHover(null, "panel")}
+              >
+                {choices.map(({ scope, up }) => {
+                  const cc = countryOfScope(scope);
+                  return (
+                    <div
+                      key={scope}
+                      className={"inst-opt inst-up" + (up ? " is-up" : "")}
+                      role="option"
+                      aria-selected={false}
+                      tabIndex={0}
+                      onMouseEnter={() => cc && setHover(scope, "panel")}
+                      onFocus={() => cc && setHover(scope, "panel")}
+                      onBlur={() => setHover(null, "panel")}
+                      onClick={() => pick(scope)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          pick(scope);
+                        }
+                      }}
+                    >
+                      {up && !cc ? (
+                        <span className="inst-up-icon" aria-hidden="true">↑</span>
+                      ) : (
+                        cc && <CountryFlag country={cc} />
+                      )}
+                      {labelForScope(scope)}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            <span>/</span>
+            <span
+              className={"inst-pick" + (timeOpen ? " open" : "")}
+              tabIndex={0}
+              role="button"
+              aria-haspopup="listbox"
+              aria-expanded={timeOpen}
+              title="Change time window"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (timeOpen) setTimeOpen(false);
+                else openTimeMenu();
+              }}
+            >
+              <span>{timeWindowLabels[state.timeWindow]}</span>
+            </span>
+            {timeOpen && (
+              <div className="inst-menu glass-panel" role="listbox" onClick={(e) => e.stopPropagation()}>
+                {(["all", "last10", "last5"] as TimeWindow[]).map((w) => (
                   <div
-                    key={scope}
-                    className={"inst-opt inst-up" + (up ? " is-up" : "")}
+                    key={w}
+                    className={"inst-opt inst-all" + (state.timeWindow === w ? " active" : "")}
                     role="option"
-                    aria-selected={false}
-                    tabIndex={0}
-                    onMouseEnter={() => cc && setHover(scope, "panel")}
-                    onFocus={() => cc && setHover(scope, "panel")}
-                    onBlur={() => setHover(null, "panel")}
-                    onClick={() => pick(scope)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        pick(scope);
-                      }
-                    }}
+                    aria-selected={state.timeWindow === w}
+                    onClick={() => pickTime(w)}
                   >
-                    {up && !cc ? (
-                      <span className="inst-up-icon" aria-hidden="true">↑</span>
-                    ) : (
-                      cc && <CountryFlag country={cc} />
-                    )}
-                    {labelForScope(scope)}
+                    <i className={"ph-light inst-check " + (state.timeWindow === w ? "ph-check-square" : "ph-square")} />
+                    {timeWindowLabels[w]}
                   </div>
-                );
-              })}
-            </div>
-          )}
-          <span> / </span>
-          <span
-            className={"inst-pick" + (timeOpen ? " open" : "")}
-            tabIndex={0}
-            role="button"
-            aria-haspopup="listbox"
-            aria-expanded={timeOpen}
-            title="Change time window"
-            onClick={(e) => {
-              e.stopPropagation();
-              if (timeOpen) setTimeOpen(false);
-              else openTimeMenu();
-            }}
-          >
-            <span>{timeWindowLabels[state.timeWindow]}</span>
-          </span>
-          {timeOpen && (
-            <div className="inst-menu glass-panel" role="listbox" onClick={(e) => e.stopPropagation()}>
-              {(["all", "last10", "last5"] as TimeWindow[]).map((w) => (
-                <div
-                  key={w}
-                  className={"inst-opt inst-all" + (state.timeWindow === w ? " active" : "")}
-                  role="option"
-                  aria-selected={state.timeWindow === w}
-                  onClick={() => pickTime(w)}
-                >
-                  <i className={"ph-light inst-check " + (state.timeWindow === w ? "ph-check-square" : "ph-square")} />
-                  {timeWindowLabels[w]}
-                </div>
-              ))}
-            </div>
-          )}
+                ))}
+              </div>
+            )}
+          </div>
         </div>
         <div className="nums">
           {state.shard !== "quantum" ? (

@@ -928,6 +928,24 @@
   outline-offset: 3px;
 }
 
+/* Timing from the Deep Ontology sketch: it waits for the panel and the segments to settle, then runs along the line. */
+@media (prefers-reduced-motion: no-preference) {
+  .scope-panel:not([data-folded]) .geo-domain-segments:not([data-explored]) .geo-domain-segment span {
+    animation: domain-wave 460ms ease-in-out calc(480ms + var(--wave-index) * 125ms);
+  }
+}
+
+@keyframes domain-wave {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  42% {
+    transform: translateY(-3.5px);
+    box-shadow: 0 3px 4px rgba(24, 24, 22, 0.15);
+  }
+}
+
 /* No domain shares yet: the same grey as the map's own fallback glyph. */
 .geo-domain-segments[data-empty]::before {
   content: "";
