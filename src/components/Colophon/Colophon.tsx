@@ -17,17 +17,24 @@ import { coPatentSummary, isPatentHolder } from "../../lib/patents";
 import { CoPatentsContext } from "../../state/CoPatentsContext";
 import CountryFlag from "../GeoView/CountryFlag";
 import { useScopeHover } from "../../state/scopeHoverContext";
+import ResearchPath from "./ResearchPath";
+import { shardPapers, type ShardField } from "../../lib/shards";
+import { dominantDomainOf } from "../../lib/ternary";
 import "./Colophon.css";
 
 interface ColophonProps {
+  /** Everyone in the data, with the shares of the selected period. */
   people: Person[];
+  /** Counts of the picked subfield, or of the whole field. */
   paperCounts: PaperCounts | null;
+  shardField: ShardField | undefined;
 }
 
-export default function Colophon({ people, paperCounts }: ColophonProps) {
+export default function Colophon({ people, paperCounts, shardField }: ColophonProps) {
   const { state, dispatch } = useAppState();
   const [open, setOpen] = useState(false);
   const [timeOpen, setTimeOpen] = useState(false);
+  const [fieldOpen, setFieldOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const coPatents = useContext(CoPatentsContext);
 
@@ -60,6 +67,7 @@ export default function Colophon({ people, paperCounts }: ColophonProps) {
     function onDocClick() {
       setOpen(false);
       setTimeOpen(false);
+      setFieldOpen(false);
     }
     function onKey(e: KeyboardEvent) {
       if (e.key === "Escape") onDocClick();
@@ -80,6 +88,7 @@ export default function Colophon({ people, paperCounts }: ColophonProps) {
 
   function openTimeMenu() {
     setOpen(false);
+    setFieldOpen(false);
     setTimeOpen(true);
   }
 
@@ -107,8 +116,9 @@ export default function Colophon({ people, paperCounts }: ColophonProps) {
   }, [people]);
 
   const scopedPeople = useMemo(() => {
-    return filterByTimeWindow(peopleForScope(people, state.scope, uniCountry), state.timeWindow);
-  }, [people, state.scope, uniCountry, state.timeWindow]);
+    const active = filterByTimeWindow(peopleForScope(people, state.scope, uniCountry), state.timeWindow);
+    return state.subfield ? active.filter((p) => dominantDomainOf(p) === state.subfield) : active;
+  }, [people, state.scope, uniCountry, state.timeWindow, state.subfield]);
 
   const paperCount = useMemo(() => {
     // the distinct counts have to follow the time window too, or the papers figure stays at the all-time value
@@ -138,10 +148,25 @@ export default function Colophon({ people, paperCounts }: ColophonProps) {
     return considered.length - drawn.length;
   }, [state.mapMode, filtering, scopedPeople, drawn]);
 
+  // A field without researcher data still knows its papers, once their totals are exported.
+  const country = state.scope.startsWith("country:") ? state.scope.slice("country:".length) : undefined;
+  const fieldPapers = shardPapers(shardField, state.timeWindow, {
+    country,
+    institution: isGeoScope(state.scope) ? undefined : state.scope,
+  });
+
   return (
     <div className="colophon" ref={rootRef}>
         <div className="brand">
-          Quantum <span>/</span>{" "}
+          <ResearchPath
+            open={fieldOpen}
+            onOpen={(next) => {
+              setOpen(false);
+              setTimeOpen(false);
+              setFieldOpen(next);
+            }}
+          />
+          <span>/</span>{" "}
           <span
             className={"inst-pick" + (open ? " open" : "")}
             tabIndex={0}
@@ -152,6 +177,7 @@ export default function Colophon({ people, paperCounts }: ColophonProps) {
             onClick={(e) => {
               e.stopPropagation();
               setTimeOpen(false);
+              setFieldOpen(false);
               setOpen(!open);
             }}
             onKeyDown={(e) => {
@@ -238,7 +264,9 @@ export default function Colophon({ people, paperCounts }: ColophonProps) {
           )}
         </div>
         <div className="nums">
-          {patents ? (
+          {state.shard !== "quantum" ? (
+            <span>{fieldPapers == null ? "No data for this field yet" : <><AnimatedNumber value={fieldPapers} /> papers</>}</span>
+          ) : patents ? (
             <>
               <span><AnimatedNumber value={patents.holders} /> patent {patents.holders === 1 ? "holder" : "holders"}</span> ·{" "}
               <span>
@@ -256,7 +284,7 @@ export default function Colophon({ people, paperCounts }: ColophonProps) {
               <span><AnimatedNumber value={drawn.length} /> people</span> · <span><AnimatedNumber value={paperCount} /> papers</span>
             </>
           )}
-          {unplaced > 0 && (
+          {state.shard === "quantum" && unplaced > 0 && (
             <span
               className="nums-note"
               title={`${unplaced === 1 ? "This researcher has" : "These researchers have"} no domain mix in the data, so the triangle cannot place ${unplaced === 1 ? "them" : "them"}. Axes includes them.`}

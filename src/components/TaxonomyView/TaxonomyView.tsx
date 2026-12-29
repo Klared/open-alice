@@ -125,12 +125,15 @@ interface TaxonomyViewProps {
   paperCounts?: PaperCounts | null;
   collaborations?: Collaborations | null;
   knownPersonIds?: Set<string>;
+  /** The people of the picked subfield, or null for everyone. */
+  subfieldIds?: Set<string> | null;
 }
 
 export default function TaxonomyView({
   paperCounts,
   collaborations,
   knownPersonIds,
+  subfieldIds = null,
 }: TaxonomyViewProps = {}) {
   const { state, dispatch } = useAppState();
   const { data, loading, error } = useTaxonomyDataset();
@@ -264,10 +267,11 @@ export default function TaxonomyView({
         ? data.people.filter((p) => TAX_UNIS.has(p.university))
         : data.people.filter((p) => p.university === state.scope);
   }, [data, wheelCountry, state.scope]);
-  // Those active in the selected period.
+  // Those active in the selected period, and in the picked subfield.
   const scopedPeople = useMemo<TaxPerson[]>(
-    () => filterByTimeWindow(basePeople, state.timeWindow) as TaxPerson[],
-    [basePeople, state.timeWindow],
+    () =>
+      (filterByTimeWindow(basePeople, state.timeWindow) as TaxPerson[]).filter((p) => !subfieldIds || subfieldIds.has(p.id)),
+    [basePeople, state.timeWindow, subfieldIds],
   );
   const activeIds = useMemo(() => new Set(scopedPeople.map((p) => p.id)), [scopedPeople]);
   // A person's block weight: their quantum papers in the period, none when inactive.

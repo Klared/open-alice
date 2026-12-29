@@ -1,0 +1,84 @@
+/* The current name sits on the baseline beside the place and the period; the
+   field above a subfield rises over it, so the line itself never moves. */
+.colophon .brand {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  line-height: 19px;
+  white-space: nowrap;
+}
+
+.research-path {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.research-path[data-depth="2"] {
+  margin-top: -20px;
+}
+
+.research-path .path-shard {
+  position: relative;
+}
+
+.research-path[data-depth="2"] .path-shard {
+  /* A long field name must not push the place away from a short subfield. */
+  width: 0;
+  color: var(--ink-faint);
+}
+
+.research-path .path-name {
+  padding: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  border-bottom: 1px dashed var(--line);
+}
+
+.research-path .path-name:is(:hover, .open) {
+  color: var(--ink);
+  border-bottom-color: var(--ink-faint);
+}
+
+.research-path .path-name:focus-visible,
+.research-menu button:focus-visible {
+  outline: 2px solid var(--thinker);
+  outline-offset: 2px;
+}
+
+.research-turn {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  margin-top: 1px;
+  stroke: currentColor;
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.research-path .path-subfield {
+  padding-left: 17px;
+}
+
+.research-menu button {
+  width: 100%;
+  font-family: var(--sans);
+  letter-spacing: normal;
+  text-align: left;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .research-path[data-depth="2"] .path-shard,
+  .research-path .path-subfield {
+    animation: path-in 220ms ease-out;
+  }
+}
+
+@keyframes path-in {
+  from {
+    opacity: 0;
+  }
+}

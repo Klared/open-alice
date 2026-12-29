@@ -112,7 +112,7 @@ export default function ScopePanel({ people, paperCounts, universityCountries }:
   const sortLabels: Record<string, string> = personLevel ? PERSON_SORT_LABELS : PLACE_SORT_LABELS;
   // A domain picked in Geo's pie narrows the places to those active in it and
   // ranks them by their amount in it, in the sort's unit (A–Z stays A–Z).
-  const domain = state.mapMode === "geo" && !personLevel ? state.geoDomain : null;
+  const domain = state.mapMode === "geo" && !personLevel ? state.subfield : null;
   const metric: RosterMetric | null = sort === "name" ? null : (sort as RosterMetric);
 
   const shownRows = useMemo(() => {

@@ -336,7 +336,8 @@ export default function TableView({ people }: TableViewProps) {
   // Put back by the browser's Back/Forward: start from the list as it was left.
   const [restored] = useState(() => takePendingUi("list"));
   const [search, setSearch] = useState(restored?.search ?? "");
-  const [domain, setDomain] = useState<DomainKey | null>(restored?.domain ?? null);
+  // Shared with the other views, so a subfield picked in one is still picked here.
+  const domain = state.subfield;
   // Back/Forward restores the list as it was left; otherwise it opens in the panel's order.
   const personLevel = !isGeoScope(state.scope);
   const [initialSort] = useState<ListSort>(() =>
@@ -350,9 +351,9 @@ export default function TableView({ people }: TableViewProps) {
   useEffect(
     () =>
       registerUiState(() => ({
-        list: { search, domain, sortKey, sortDir, page, scrollTop: document.querySelector<HTMLElement>(".table-scroll")?.scrollTop ?? 0 },
+        list: { search, sortKey, sortDir, page, scrollTop: document.querySelector<HTMLElement>(".table-scroll")?.scrollTop ?? 0 },
       })),
-    [search, domain, sortKey, sortDir, page],
+    [search, sortKey, sortDir, page],
   );
   // The exact scroll position comes back too, once the opened row has settled.
   const keepScroll = useRef(restored != null);
@@ -433,13 +434,13 @@ export default function TableView({ people }: TableViewProps) {
       if (!person) revealed.current = id; // not in this list at all
       else {
         if (needle && !matchesPersonSearch(person, needle)) setSearch("");
-        if (domain && dominantDomainOf(person) !== domain) setDomain(null);
+        if (domain && dominantDomainOf(person) !== domain) dispatch({ type: "REVEAL_PERSON" });
       }
       return;
     }
     revealed.current = id;
     setPage(Math.floor(index / PAGE_SIZE));
-  }, [state.pinnedPersonId, people, filtered, search, domain]);
+  }, [state.pinnedPersonId, people, filtered, search, domain, dispatch]);
 
   // Bring a freshly opened row to the top of the table, just under the sticky header, so the whole view is on
   // screen. The previously opened row collapses over ~0.28s and shifts everything below it, so the scroll is
@@ -520,7 +521,7 @@ export default function TableView({ people }: TableViewProps) {
                   aria-label={`${DOMAIN_LABELS[key]}, ${fmtInt(count)} ${count === 1 ? "person" : "people"} (${Math.round(share * 100)}%)`}
                   style={{ color: DOMAIN_COLORS_VIVID[key], flexGrow: width }}
                   onClick={() => {
-                    setDomain(domain === key ? null : key);
+                    dispatch({ type: "SET_SUBFIELD", subfield: domain === key ? null : key });
                     setPage(0);
                   }}
                 >

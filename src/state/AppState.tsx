@@ -4,6 +4,7 @@ import { NORDICS_SCOPE, isGeoScope } from "../lib/institutions";
 import { taxScopeAllowed } from "../lib/taxonomy";
 import { representationFor } from "../lib/representation";
 import { enterHistoryEntry } from "../lib/navHistory";
+import type { ShardId } from "../lib/shards";
 
 /** How the scope panel orders countries and universities. */
 export type PlaceSort = "people" | "papers" | "citations" | "name";
@@ -35,9 +36,12 @@ export interface AppState {
   fieldLabelsShown: boolean;
   /** Bumped by every "Show labels", so the view replays the names even when the choice was already on. */
   fieldLabelsRequest: number;
-  /** Geo: a domain picked in the panel's pie. The map sizes places by it and
-   * the panel ranks them by it. Cleared when the scope or the view changes. */
-  geoDomain: keyof DomainShares | null;
+  /** The broad field on screen. */
+  shard: ShardId;
+  /** A Quantum subfield picked in a view's colour bar. Geo sizes places by it, the
+   * other views show the people whose strongest subfield it is. It belongs to its
+   * field, so it is cleared with the field and kept across places, periods and views. */
+  subfield: keyof DomainShares | null;
 }
 
 // The few display choices worth keeping between visits. Scope, search, the
@@ -111,7 +115,8 @@ function baseInitialState(): AppState {
     fieldLabels: true,
     fieldLabelsShown: false,
     fieldLabelsRequest: 0,
-    geoDomain: null,
+    shard: "quantum",
+    subfield: null,
   };
 }
 
@@ -149,7 +154,9 @@ type Action =
   | { type: "SET_PANEL_MINIMIZED"; minimized: boolean }
   | { type: "SET_FIELD_LABELS"; on: boolean }
   | { type: "FIELD_LABELS_SHOWN"; shown: boolean }
-  | { type: "SET_GEO_DOMAIN"; domain: keyof DomainShares | null }
+  | { type: "SET_SHARD"; shard: ShardId }
+  | { type: "SET_SUBFIELD"; subfield: keyof DomainShares | null }
+  | { type: "REVEAL_PERSON" }
   | { type: "RESTORE"; state: AppState };
 
 // Which view a scope change lands in. Geo only draws regions, so a university
@@ -181,7 +188,7 @@ function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
     case "SET_SCOPE": {
       if (action.scope === state.scope) return state;
-      const next = { ...state, scope: action.scope, mapMode: nextMapMode(state.mapMode, action.scope), pinnedPersonId: null, geoDomain: null };
+      const next = { ...state, scope: action.scope, mapMode: nextMapMode(state.mapMode, action.scope), pinnedPersonId: null };
       return { ...next, panelMinimized: panelOnArrival(state, next) };
     }
     case "SET_MAP": {
@@ -194,7 +201,6 @@ function reducer(state: AppState, action: Action): AppState {
         mapMode: action.mode,
         scope,
         pinnedPersonId: null,
-        geoDomain: action.mode === state.mapMode ? state.geoDomain : null,
         patentHolders: action.mode === "domains" && state.mapMode !== "domains" ? false : state.patentHolders,
       };
       return { ...next, panelMinimized: panelOnArrival(state, next) };
@@ -227,8 +233,27 @@ function reducer(state: AppState, action: Action): AppState {
     }
     case "SET_PANEL_MINIMIZED":
       return action.minimized === state.panelMinimized ? state : { ...state, panelMinimized: action.minimized };
-    case "SET_GEO_DOMAIN":
-      return action.domain === state.geoDomain ? state : { ...state, geoDomain: action.domain };
+    case "SET_SHARD":
+      if (action.shard === state.shard) return state;
+      // Place, period and view stay; what was picked inside the old field does not.
+      return {
+        ...state,
+        shard: action.shard,
+        subfield: null,
+        pinnedPersonId: null,
+        focusPersonId: null,
+        explorerPersonId: null,
+        search: "",
+        searchOpen: false,
+      };
+    case "SET_SUBFIELD":
+      // Only Quantum has data its people can be told apart by.
+      if (action.subfield === state.subfield || state.shard !== "quantum") return state;
+      // The list keeps an open row, as it does for its other filters.
+      return { ...state, subfield: action.subfield, pinnedPersonId: state.mapMode === "list" ? state.pinnedPersonId : null };
+    case "REVEAL_PERSON":
+      // The researcher just asked for is outside the picked subfield: widen to the whole field, keep them.
+      return state.subfield ? { ...state, subfield: null } : state;
     case "SET_FIELD_LABELS": {
       const next = {
         ...state,

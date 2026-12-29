@@ -1,0 +1,51 @@
+.shard-unavailable {
+  position: absolute;
+  inset: 0 0 110px;
+  overflow-y: auto;
+  width: min(560px, calc(100vw - 160px));
+  margin: 0 auto;
+  padding: 14vh 0 24px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink-dim);
+}
+
+.shard-unavailable h1 {
+  margin: 0 0 8px;
+  font-family: var(--serif);
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--ink);
+}
+
+.shard-unavailable h2 {
+  margin: 28px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.shard-unavailable p {
+  margin: 0;
+}
+
+.shard-unavailable ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shard-unavailable li {
+  padding: 10px 0;
+  border-top: 1px solid var(--line-soft);
+}
+
+.shard-unavailable li b {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.shard-unavailable li ul {
+  margin: 8px 0 0 16px;
+}

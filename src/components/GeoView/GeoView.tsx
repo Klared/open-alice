@@ -458,7 +458,7 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
   const geoSizeMetric: GeoSizeMetric = state.placeSort === "name" ? "people" : state.placeSort;
   const [hover, setHover] = useState<HoverCard | null>(null);
   // A picked domain holds the map in that domain's sizing until it is cleared.
-  const selectedDomain = state.geoDomain;
+  const selectedDomain = state.subfield;
   const countryScope = state.scope.startsWith("country:") ? state.scope.slice(8) : null;
 
   // A country or university hovered on the map lights its row in the scope panel. Not the reverse: rows passing
@@ -567,9 +567,9 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
 
   const heatNodes = useMemo(() => {
     if (countryScope) return [];
-    const values = institutionWeights(people, uniCountry, paperCounts, state.timeWindow, geoSizeMetric, state.geoDomain);
+    const values = institutionWeights(people, uniCountry, paperCounts, state.timeWindow, geoSizeMetric, state.subfield);
     return projectInstitutions(values, uniCountry, projection);
-  }, [countryScope, people, uniCountry, paperCounts, state.timeWindow, geoSizeMetric, state.geoDomain, projection]);
+  }, [countryScope, people, uniCountry, paperCounts, state.timeWindow, geoSizeMetric, state.subfield, projection]);
 
   // A shorter window is measured against the full period (same metric and domain), so it visibly shrinks.
   const reference = useMemo(() => {
@@ -581,9 +581,9 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
         ? allPeople.map((p) => ({ ...p, quantum_h_index: sum(Object.values(p.yearly ?? {}), (y) => y.citations) }))
         : allPeople;
     const countries = universityCountryMap(allPeople);
-    const values = institutionWeights(full, countries, allPaperCounts, "all", geoSizeMetric, state.geoDomain);
+    const values = institutionWeights(full, countries, allPaperCounts, "all", geoSizeMetric, state.subfield);
     return heatReference(projectInstitutions(values, countries, projection));
-  }, [countryScope, allPeople, allPaperCounts, state.timeWindow, geoSizeMetric, state.geoDomain, projection]);
+  }, [countryScope, allPeople, allPaperCounts, state.timeWindow, geoSizeMetric, state.subfield, projection]);
 
   // Universities present in the drilled-into country, rolled up by city
   // (CITY_UNIS) so a multi-university city can collapse to one node and
@@ -768,8 +768,8 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
             nodes={heatNodes}
             reference={reference}
             order={DOMAIN_ORDER}
-            colour={state.geoDomain ? DOMAIN_COLORS_VIVID[state.geoDomain] : undefined}
-            unit={state.geoDomain ? `${DOMAIN_LABELS[state.geoDomain]} ${geoSizeMetric}` : geoSizeMetric}
+            colour={state.subfield ? DOMAIN_COLORS_VIVID[state.subfield] : undefined}
+            unit={state.subfield ? `${DOMAIN_LABELS[state.subfield]} ${geoSizeMetric}` : geoSizeMetric}
           />
         ) : countryComposition ? (
           <CountryLogos
@@ -909,8 +909,8 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
             agg={panelAgg}
             slicesKey={panelSlicesKey}
             metric={geoSizeMetric}
-            selected={state.geoDomain}
-            onSelect={(domain) => dispatch({ type: "SET_GEO_DOMAIN", domain })}
+            selected={state.subfield}
+            onSelect={(subfield) => dispatch({ type: "SET_SUBFIELD", subfield })}
           />
         </PanelHeaderSlot>
       )}
