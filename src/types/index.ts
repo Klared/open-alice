@@ -8,12 +8,14 @@ export interface Person {
   university: string;
   country: string;
   topic: string;
-  x: number;
-  y: number;
+  /** null when it cannot be placed on that axis. Never null in Quantum. */
+  x: number | null;
+  y: number | null;
   quantum_h_index: number | null;
   global_h_index: number | null;
   h_index: number | null;
-  total_papers: number;
+  /** null when their OpenAlex profile was never fetched. Never null in Quantum. */
+  total_papers: number | null;
   quantum_papers: number;
   total_patents: number;
   quantum_patents: number;
@@ -22,6 +24,10 @@ export interface Person {
   sensing_share?: number | null;
   communication_share?: number | null;
   computing_share?: number | null;
+  /** Set for researchers of the other fields only. There `quantum_papers` and `quantum_h_index` hold the values of that field. */
+  fieldRecord?: import("./fieldPeople").FieldPerson;
+  /** Their weights between the subfields in the active period, in the order of the shard manifest; null when none of their papers is in one. */
+  fieldMix?: number[] | null;
   example_titles?: string[];
   /** The person's top OpenAlex topics (most prevalent first). */
   topics?: string[];

@@ -23,7 +23,7 @@ import {
   type SimulationLinkDatum,
 } from "d3-force";
 import { useAppState } from "../../state/AppState";
-import { representationFor, isScatterMode } from "../../lib/representation";
+import { representationFor, isScatterMode, canPlace } from "../../lib/representation";
 import { useScopeHover } from "../../state/scopeHoverContext";
 import { externalInventors, isPatentHolder, type CoPatent, type ExternalInventor } from "../../lib/patents";
 import { CoPatentsContext } from "../../state/CoPatentsContext";
@@ -31,6 +31,8 @@ import { studyInstitutionName } from "../../lib/studyInstitutionName";
 import { panelReserve } from "../ScopePanel/layout";
 import { filterByTimeWindow, matchesPersonSearch } from "../../lib/people";
 import type { Collaborations, Dataset, Person } from "../../types";
+import type { FieldAxes } from "../../types/fieldPeople";
+import { cssRgb, domainPolygon, dotSpacing, projectMix, spreadDots } from "../../lib/domainPolygon";
 import {
   hasShares,
   ternaryUnit,
@@ -45,6 +47,8 @@ import { BOX_ROWS, BOX_COLS, computeBoxBins } from "../../lib/boxplot";
 import { hexRadius, hexbinCells, hexagonPath, hexAlpha, cssRgbToTuple } from "../../lib/hexbin";
 import Tooltip from "../Tooltip/Tooltip";
 import BoxPlotLayer from "./BoxPlotLayer";
+import FieldNote from "./FieldNote";
+import { unplacedReason } from "./unplacedReason";
 import "./ScatterView.css";
 
 interface ScatterViewProps {
@@ -52,6 +56,8 @@ interface ScatterViewProps {
   people: Person[]; // already scoped to the current institution
   collaborations?: Collaborations | null;
   knownPersonIds?: Set<string>;
+  /** The field of `people` when it is not Quantum. */
+  field?: FieldAxes | null;
 }
 
 const MARGIN = 90;
@@ -95,10 +101,11 @@ function jitterOffsetsOf(id: string): { dx: number; dy: number } {
   };
 }
 
-/** All of this person's papers are quantum-tagged — the population that
+/** All of this person's papers are quantum-tagged (or, in another field, of that field) — the population that
  * collides onto shared coordinates in cartesian mode (see jitter above). */
 function isQuantumOnly(p: Person): boolean {
-  return p.total_papers > 0 && p.total_papers === p.quantum_papers;
+  if (p.fieldRecord) return (p.fieldRecord.field_share ?? 0) >= 1;
+  return p.total_papers != null && p.total_papers > 0 && p.total_papers === p.quantum_papers;
 }
 
 // The three unordered domain pairs, each already in the same canonical
@@ -141,9 +148,17 @@ const UNGROUP_MS = 750;
 // gather nearer the middle of the plot instead of hugging its edges.
 const CLUSTER_FOCUS_T = 0.4;
 
+const FIELD_POLES = { x: { neg: "Tourist", pos: "Resident" }, y: { neg: "Thinker", pos: "Builder" } };
 
-export default function ScatterView({ dataset, people, collaborations, knownPersonIds }: ScatterViewProps) {
+
+export default function ScatterView({ dataset, people: everyone, collaborations, knownPersonIds, field = null }: ScatterViewProps) {
   const { state, dispatch } = useAppState();
+  // In the other fields many people lack the values a view needs. They are left
+  // out from the start and counted in the note, never drawn at a made-up spot.
+  const people = useMemo(
+    () => (field ? everyone.filter((p) => canPlace(p, state.mapMode)) : everyone),
+    [field, everyone, state.mapMode],
+  );
   const { id: inspectedId, source: inspectedFrom, setHover } = useScopeHover();
   const containerRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -167,8 +182,8 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
     [setHover],
   );
 
-  const representation = representationFor(state.mapMode, state.scope, state.groupByPrimary);
-  const filterHolders = state.patentHolders && isScatterMode(state.mapMode);
+  const representation = representationFor(state.mapMode, state.scope, !field && state.groupByPrimary);
+  const filterHolders = !field && state.patentHolders && isScatterMode(state.mapMode);
   // The population every representation is drawn from. The coordinate frame
   // (xScale/yScale below) stays on the full cohort, so filtering never moves
   // the people who remain.
@@ -185,14 +200,17 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
     people: Person[];
     window: string;
     scope: string;
+    mapMode: string;
     leaving: Person[];
     entering: Set<string>;
     /** True for the whole staged sequence, even when nobody enters or leaves. */
     active: boolean;
-  }>({ people, window: state.timeWindow, scope: state.scope, leaving: [], entering: new Set(), active: false });
+  }>({ people, window: state.timeWindow, scope: state.scope, mapMode: state.mapMode, leaving: [], entering: new Set(), active: false });
   if (windowSwap.people !== people) {
     const sameScope = windowSwap.scope === state.scope;
-    const animate = sameScope && windowSwap.window !== state.timeWindow;
+    // In the other fields, picking a subfield is staged like a period.
+    const animate =
+      sameScope && (windowSwap.window !== state.timeWindow || (field != null && windowSwap.mapMode === state.mapMode));
     // Same window and scope, new people array (e.g. the windowed shares just
     // arrived): carry on with whatever sequence is already running.
     const carryOn = sameScope && !animate;
@@ -202,6 +220,7 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
       people,
       window: state.timeWindow,
       scope: state.scope,
+      mapMode: state.mapMode,
       leaving: animate ? windowSwap.people.filter((p) => !nextIds.has(p.id)) : carryOn ? windowSwap.leaving : [],
       entering: animate
         ? new Set(people.filter((p) => !prevIds.has(p.id)).map((p) => p.id))
@@ -214,16 +233,21 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
     // browsers don't reliably report as a mouseleave — clear it by hand.
     if (animate && hoveredId != null && hoverFromHere && !nextIds.has(hoveredId)) inspectPerson(null, null);
   }
-  const leavingPeople = windowSwap.leaving;
+  const swapLeaving = windowSwap.leaving;
+  // Someone leaving can only fade out where this view can place them.
+  const leavingPeople = useMemo(
+    () => (field ? swapLeaving.filter((p) => canPlace(p, state.mapMode)) : swapLeaving),
+    [field, swapLeaving, state.mapMode],
+  );
   const enteringIds = windowSwap.entering;
   const swapActive = windowSwap.active;
   useEffect(() => {
     if (!swapActive) return;
     const t = window.setTimeout(() => {
-      setWindowSwap((s) => (s.leaving === leavingPeople ? { ...s, leaving: [], entering: new Set(), active: false } : s));
+      setWindowSwap((s) => (s.leaving === swapLeaving ? { ...s, leaving: [], entering: new Set(), active: false } : s));
     }, WINDOW_SWAP_MS);
     return () => window.clearTimeout(t);
-  }, [swapActive, leavingPeople, enteringIds]);
+  }, [swapActive, swapLeaving, enteringIds]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -244,8 +268,8 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
   const plotRight = size.width - panelReserve();
 
   const { xScale, yScale } = useMemo(() => {
-    const xDom = Math.max(0.2, max(people, (d) => Math.abs(d.x)) ?? 1) * 1.12;
-    const yDom = Math.max(0.2, max(people, (d) => Math.abs(d.y)) ?? 1) * 1.12;
+    const xDom = Math.max(0.2, max(people, (d) => Math.abs(d.x ?? 0)) ?? 1) * 1.12;
+    const yDom = Math.max(0.2, max(people, (d) => Math.abs(d.y ?? 0)) ?? 1) * 1.12;
     return {
       xScale: scaleLinear().domain([-xDom, xDom]).range([MARGIN, plotRight - MARGIN]),
       yScale: scaleLinear().domain([-yDom, yDom]).range([size.height - MARGIN, MARGIN]),
@@ -255,8 +279,26 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
   const triX = useCallback((u: number) => MARGIN + u * (plotRight - 2 * MARGIN), [plotRight]);
   const triY = useCallback((v: number) => MARGIN + v * (size.height - 2 * MARGIN), [size.height]);
 
+  // ---- Domains of another field: a polygon with a corner per subfield.
+  const polygon = useMemo(
+    () => (field && state.mapMode === "domains" ? domainPolygon(field.subfields, plotRight, size.height) : null),
+    [field, state.mapMode, plotRight, size.height],
+  );
+  const polygonDots = useMemo(() => {
+    if (!polygon || representation !== "points") return null;
+    const placed = people.flatMap((p) => (p.fieldMix ? [{ id: p.id, mix: p.fieldMix }] : []));
+    const spacing = dotSpacing(polygon, placed);
+    return { radius: Math.min(4, spacing * 0.45), at: spreadDots(polygon, placed, spacing) };
+  }, [polygon, representation, people]);
+
   const projectOf = useCallback(
     (p: Person): { cx: number; cy: number } => {
+      if (polygon && p.fieldMix) {
+        const { cx, cy } = polygonDots?.at.get(p.id) ?? projectMix(polygon, p.fieldMix);
+        return { cx: polygon.cx + cx, cy: polygon.cy + cy };
+      }
+      const x = p.x ?? 0;
+      const y = p.y ?? 0;
       // people without domain shares stay parked at their cartesian spot
       // and just fade out (below) instead of flying to a shared (0,0)
       // corner — keeps the transition legible instead of a pile-up.
@@ -269,11 +311,11 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
       // point — cartesian only, and only the plotted position.
       if (state.mapMode === "cartesian" && isQuantumOnly(p)) {
         const { dx, dy } = jitterOffsetsOf(p.id);
-        return { cx: xScale(p.x + dx), cy: yScale(p.y + dy) };
+        return { cx: xScale(x + dx), cy: yScale(y + dy) };
       }
-      return { cx: xScale(p.x), cy: yScale(p.y) };
+      return { cx: xScale(x), cy: yScale(y) };
     },
-    [state.mapMode, xScale, yScale, triX, triY],
+    [state.mapMode, polygon, polygonDots, xScale, yScale, triX, triY],
   );
 
   const { radiusScale, intensityScale } = useMemo(() => {
@@ -294,8 +336,8 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
     const [x0, x1] = xScale.domain();
     const [y0, y1] = yScale.domain();
     return {
-      rows: computeBoxBins(population, (p) => p.y, (p) => p.x, [y0, y1], BOX_ROWS),
-      columns: computeBoxBins(population, (p) => p.x, (p) => p.y, [x0, x1], BOX_COLS),
+      rows: computeBoxBins(population, (p) => p.y ?? 0, (p) => p.x ?? 0, [y0, y1], BOX_ROWS),
+      columns: computeBoxBins(population, (p) => p.x ?? 0, (p) => p.y ?? 0, [x0, x1], BOX_COLS),
     };
   }, [boxplotActive, population, xScale, yScale]);
 
@@ -304,6 +346,11 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
   const hexActive = representation === "hexdensity";
   const hexLayer = useMemo(() => {
     if (!hexActive) return null;
+    if (polygon) {
+      // Binned from the polygon's centre, so a change of width cannot move people between cells.
+      const cells = hexbinCells(population.flatMap((p) => (p.fieldMix ? [projectMix(polygon, p.fieldMix)] : [])), polygon.gridRadius);
+      return { cells, maxCount: max(cells, (c) => c.count) ?? 1, path: hexagonPath(polygon.gridRadius) };
+    }
     const r = hexRadius(plotRight - 2 * MARGIN);
     const items = population.filter(hasShares).map((p) => {
       const { cx, cy } = projectOf(p);
@@ -312,7 +359,7 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
     const cells = hexbinCells(items, r);
     const maxCount = max(cells, (c) => c.count) ?? 1;
     return { cells, maxCount, path: hexagonPath(r) };
-  }, [hexActive, population, projectOf, plotRight]);
+  }, [hexActive, polygon, population, projectOf, plotRight]);
 
   // ---- Primary-domain groups: Domains at a university, when grouped. Each
   // person takes their primary domain's solid colour and is force-packed into
@@ -725,8 +772,8 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
   }, []);
 
   const pinnedPerson = useMemo(
-    () => (state.pinnedPersonId ? people.find((p) => p.id === state.pinnedPersonId) : null),
-    [people, state.pinnedPersonId],
+    () => (state.pinnedPersonId ? everyone.find((p) => p.id === state.pinnedPersonId) : null),
+    [everyone, state.pinnedPersonId],
   );
   const hoveredPerson = useMemo(
     () => (hoveredId && hoverFromHere ? people.find((p) => p.id === hoveredId) : null),
@@ -744,6 +791,14 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
   function pinAndZoom(p: Person) {
     dispatch({ type: "SET_PINNED", id: p.id });
     if (!svgRef.current || !zoomRef.current) return;
+    if (field && !canPlace(p, state.mapMode)) {
+      // Nowhere to go: show the whole plot, and their card says why.
+      select(svgRef.current)
+        .transition()
+        .duration(prefersReducedMotion() ? 0 : 400)
+        .call(zoomRef.current.transform, zoomIdentity);
+      return;
+    }
     const { cx, cy } = positionOf(p);
     const k = 2.4;
     // Centre on the space left of the scope panel, not on the whole canvas.
@@ -776,14 +831,22 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
   // and zoom to a person, once they are in view.
   useEffect(() => {
     if (!state.focusPersonId) return;
-    const p = population.find((pp) => pp.id === state.focusPersonId);
+    const p = (field ? everyone : population).find((pp) => pp.id === state.focusPersonId);
     if (!p) return;
     pinAndZoom(p);
     dispatch({ type: "REQUEST_FOCUS", id: null });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.focusPersonId, population]);
+  }, [state.focusPersonId, population, everyone]);
 
-  const ax = dataset.meta.axes;
+  // The four poles mean the same in every field.
+  const ax = field ? FIELD_POLES : dataset.meta.axes;
+  // Pointing at someone in the panel who is not drawn must not dim everybody else.
+  const spotlitId = field && hoveredId && !people.some((p) => p.id === hoveredId) ? null : hoveredId;
+  // A corner's name follows its corner when the plot is zoomed, at the same distance.
+  const cornerLabelAt = (c: { x: number; y: number; labelX: number; labelY: number }) => ({
+    left: polygon ? transform.applyX(polygon.cx + c.x) + c.labelX - c.x : 0,
+    top: polygon ? transform.applyY(polygon.cy + c.y) + c.labelY - c.y : 0,
+  });
   const searchActive = state.search.trim() !== "";
 
   const pointHandlers = (p: Person) => ({
@@ -797,7 +860,7 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
   });
 
   return (
-    <div className="scatter-view" ref={containerRef} data-representation={representation}>
+    <div className="scatter-view" ref={containerRef} data-representation={representation} data-field={field?.id}>
       <svg
         ref={svgRef}
         className="scatter-svg"
@@ -829,6 +892,13 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
             <g className="chrome">
               <line className="axis-cross" x1={MARGIN} x2={plotRight - MARGIN} y1={yScale(0)} y2={yScale(0)} />
               <line className="axis-cross" x1={xScale(0)} x2={xScale(0)} y1={MARGIN} y2={size.height - MARGIN} />
+            </g>
+          ) : polygon ? (
+            <g className="chrome">
+              <polygon className="tri-edge" points={polygon.corners.map((c) => `${polygon.cx + c.x},${polygon.cy + c.y}`).join(" ")} />
+              {polygon.corners.map((c) => (
+                <line key={c.id} className="axis-cross" x1={polygon.cx} y1={polygon.cy} x2={polygon.cx + c.x} y2={polygon.cy + c.y} />
+              ))}
             </g>
           ) : (
             // The triangle fades away while people are grouped by primary domain.
@@ -878,20 +948,25 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
               const groupedAt = ungroup && !ungroup.flipped ? ungroup.from.get(p.id) : undefined;
               const cx = groupedAt?.x ?? realCx;
               const cy = groupedAt?.y ?? realCy;
-              const r = radiusScale(p) * (leaving ? 0.35 : 1);
+              const r = (polygonDots?.radius ?? radiusScale(p)) * (leaving ? 0.35 : 1);
               // In Domains, someone without domain shares has nowhere to sit:
               // they stay mounted at their Axes spot but faded out, so switching
               // views reads as a flight and fade rather than a jump cut.
-              const hiddenInDomains = state.mapMode === "domains" && !hasShares(p);
+              const hiddenInDomains = state.mapMode === "domains" && !canPlace(p, "domains");
               const filteredOut = holdersOnly && !isPatentHolder(p);
               const patentHoverDim = hoverFocus != null && !hoverFocus.inventors.has(p.id);
-              const hoverDim = (hoveredId != null && hoveredId !== p.id) || patentHoverDim;
+              const hoverDim = (spotlitId != null && spotlitId !== p.id) || patentHoverDim;
               const searchDim = searchActive && !matchesPersonSearch(p, state.search);
               let opacity = 0.88;
               if (hiddenInDomains || leaving || filteredOut) opacity = 0;
               else if (hoverDim) opacity *= 0.12;
               else if (searchDim) opacity *= 0.22;
-              const fill = state.mapMode === "domains" ? domainColorOf(p) : "var(--point)";
+              const fill =
+                polygon && p.fieldMix
+                  ? cssRgb(projectMix(polygon, p.fieldMix).colorRgb)
+                  : state.mapMode === "domains"
+                    ? domainColorOf(p)
+                    : "var(--point)";
               const fillOpacity = state.mapMode === "domains" ? 1 : intensityScale(p);
               const inert = hiddenInDomains || leaving || filteredOut;
               return (
@@ -1043,7 +1118,7 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
           )}
 
           {hexLayer && (
-            <g className="agg-hex">
+            <g className="agg-hex" transform={polygon ? `translate(${polygon.cx},${polygon.cy})` : undefined}>
               {hexLayer.cells.map((c) => (
                 <path
                   key={c.id}
@@ -1051,7 +1126,7 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
                   d={hexLayer.path}
                   transform={`translate(${c.x},${c.y})`}
                   fill={`rgb(${Math.round(c.sumR / c.count)}, ${Math.round(c.sumG / c.count)}, ${Math.round(c.sumB / c.count)})`}
-                  fillOpacity={hexAlpha(c.count, hexLayer.maxCount)}
+                  fillOpacity={hexAlpha(c.count, hexLayer.maxCount, field != null)}
                   strokeWidth={1 / transform.k}
                 />
               ))}
@@ -1068,7 +1143,19 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
           <div className="pole pole-right">{ax.x.pos.toUpperCase()}</div>
         </div>
       )}
-      {state.mapMode === "domains" && (
+      {polygon && (
+        <div className={"pole-labels poly-labels" + (polygon.compact ? " compact" : "")}>
+          {polygon.corners.map((c) => (
+            <div key={c.id} className={"pole pole-poly " + c.anchor} style={cornerLabelAt(c)}>
+              {c.lines.map((line) => (
+                <div key={line}>{line}</div>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+      {field && <FieldNote field={field} mapMode={state.mapMode} broad={!showPoints} placed={people.length} people={everyone} centre={plotRight / 2} />}
+      {state.mapMode === "domains" && !field && (
         <div className="pole-labels">
           {domainLabelPos.map((p) => (
             <div
@@ -1117,6 +1204,8 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
             collaborations={collaborations}
             knownPersonIds={knownPersonIds}
             onPinPerson={jumpToPerson}
+            field={field}
+            notice={field && !canPlace(pinnedPerson, state.mapMode) ? unplacedReason(pinnedPerson, field, state.mapMode, state.timeWindow) : null}
           />
         ) : (
           hoveredPerson &&
@@ -1129,6 +1218,7 @@ export default function ScatterView({ dataset, people, collaborations, knownPers
               collaborations={collaborations}
               knownPersonIds={knownPersonIds}
               onPinPerson={jumpToPerson}
+              field={field}
             />
           )
         ))}

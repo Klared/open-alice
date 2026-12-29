@@ -22,10 +22,11 @@ export function matchesPersonSearch(person: Person, query: string): boolean {
 /** The first year counted by a "last5"/"last10" window, counting the current
  * year itself (computed at call time, not module load time). Shared by
  * filterByTimeWindow and aggregateGeo's windowed citation sum so the two
- * never drift apart. */
-export function timeWindowCutoff(window: Exclude<TimeWindow, "all">): number {
+ * never drift apart. The fields other than Quantum pass the year their data
+ * was made in, so their periods are those of the published totals. */
+export function timeWindowCutoff(window: Exclude<TimeWindow, "all">, currentYear = new Date().getFullYear()): number {
   const years = window === "last5" ? 5 : 10;
-  return new Date().getFullYear() - years + 1;
+  return currentYear - years + 1;
 }
 
 /** Quantum papers in the selected publication window; missing year data stays unknown. */
@@ -39,9 +40,9 @@ export function personPaperCountForWindow(person: Person, window: TimeWindow): n
   );
 }
 
-export function filterByTimeWindow(people: Person[], window: TimeWindow): Person[] {
+export function filterByTimeWindow(people: Person[], window: TimeWindow, currentYear?: number): Person[] {
   if (window === "all") return people;
-  const cutoff = timeWindowCutoff(window);
+  const cutoff = timeWindowCutoff(window, currentYear);
   return people.filter((person) => person.last_year != null && person.last_year >= cutoff);
 }
 

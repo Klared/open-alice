@@ -21,7 +21,7 @@ const METRICS: Record<MetricKey, { label: string; unit: [string, string] }> = {
  * earned by papers published that year. "New coauthors" only appears when the data
  * carries that field.
  */
-export default function YearlyChart({ yearly }: { yearly: Yearly }) {
+export default function YearlyChart({ yearly, corpus = "quantum corpus" }: { yearly: Yearly; corpus?: string }) {
   const available = (Object.keys(METRICS) as MetricKey[]).filter(
     (k) => k !== "new_coauthors" || Object.values(yearly).some((v) => typeof v.new_coauthors === "number"),
   );
@@ -179,7 +179,7 @@ export default function YearlyChart({ yearly }: { yearly: Yearly }) {
         )}
         <span>{win && win.filtered ? whi : last}</span>
       </div>
-      <div className="yc-note">* quantum corpus only</div>
+      <div className="yc-note">* {corpus} only</div>
     </div>
   );
 }

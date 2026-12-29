@@ -1,5 +1,6 @@
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Collaborations, Person } from "../../types";
+import type { FieldAxes } from "../../types/fieldPeople";
 import { CoPatentsContext } from "../../state/CoPatentsContext";
 import PatentsDialog from "../PatentsDialog/PatentsDialog";
 import { useAppState } from "../../state/AppState";
@@ -28,6 +29,10 @@ interface TooltipProps {
   maxHeight?: number;
   /** Extra profile section shown under the name (the researcher focus view). */
   researchProfile?: ReactNode;
+  /** The field of a researcher of Photonics or Nanofabrication. */
+  field?: FieldAxes | null;
+  /** Why the view cannot show where they are. */
+  notice?: string | null;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -64,6 +69,8 @@ export default function Tooltip({
   onMeasure,
   maxHeight,
   researchProfile,
+  field,
+  notice,
 }: TooltipProps) {
   const cardRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -75,7 +82,7 @@ export default function Tooltip({
     observer.observe(card);
     return () => observer.disconnect();
   }, [onMeasure]);
-  const { dispatch } = useAppState();
+  const { state, dispatch } = useAppState();
 
   // Unless the parent plans the position, the card sits beside its point and
   // keeps off the scope panel: on the right when there is room, otherwise on
@@ -127,6 +134,9 @@ export default function Tooltip({
   const hIndex = person.quantum_h_index ?? person.h_index ?? "?";
   const globalH = person.global_h_index ?? "Not available";
 
+  const record = person.fieldRecord;
+  const fieldName = record ? (field?.name ?? "Field") : "Quantum";
+
   const collab = collaborations?.[person.id];
   const topCoauthors = dedupeByName(
     (collab?.top_coauthors ?? []).filter((other) => other.id !== person.id && other.name !== person.name),
@@ -151,7 +161,7 @@ export default function Tooltip({
         <div>
           <h3>{person.name}</h3>
           <div className="inst">
-            {studyInstitutionName(person.institution)} · {person.country}
+            {studyInstitutionName(record?.university ?? person.institution)}{person.country ? ` · ${person.country}` : ""}
           </div>
           {person.current_institution && person.current_institution.name !== person.institution && (
             <div className="inst">
@@ -166,15 +176,16 @@ export default function Tooltip({
           </button>
         )}
       </div>
+      {notice && <p className="tip-notice">{notice}</p>}
       {researchProfile}
-      {researchProfile && (
+      {(researchProfile || record) && (
         <div className="row">
-          <span>Quantum papers</span>
+          <span>{fieldName} papers</span>
           <b>{person.quantum_papers}</b>
         </div>
       )}
       <div className="row">
-        <span>Quantum h-index</span>
+        <span>{fieldName} h-index</span>
         <b>{hIndex}</b>
       </div>
       <div className="row">
@@ -182,12 +193,12 @@ export default function Tooltip({
         <b>{globalH}</b>
       </div>
       <div className="row">
-        <span>Total papers</span>
+        <span>{record ? "Total works" : "Total papers"}</span>
         <b>
-          {researchProfile ? person.total_papers : <>{person.total_papers} / {person.quantum_papers} quantum</>}
+          {record ? (person.total_papers ?? "unknown") : researchProfile ? person.total_papers : <>{person.total_papers} / {person.quantum_papers} quantum</>}
         </b>
       </div>
-      {person.total_patents > 0 && (
+      {!record && person.total_patents > 0 && (
         <div className="row">
           <span>Patents</span>
           <b>
@@ -201,10 +212,26 @@ export default function Tooltip({
           {person.first_year ?? "?"}–{person.last_year ?? "?"}
         </b>
       </div>
+      {record && field && (
+        <div className="collab-section">
+          <div className="collab-heading">
+            Papers by subfield, {state.timeWindow === "all" ? "all years" : `last ${state.timeWindow === "last5" ? 5 : 10} years`}
+          </div>
+          {field.subfields.map((s) => (
+            <div className="row" key={s.id}>
+              <span className="tip-subfield">
+                <i style={{ background: s.colour }} />
+                {s.name}
+              </span>
+              <b>{record.subfields[s.id]?.papers[state.timeWindow] ?? "unknown"}</b>
+            </div>
+          ))}
+        </div>
+      )}
       {!researchProfile && person.topic && <div className="pill">{person.topic}</div>}
       {topCoauthors.length > 0 && (
         <div className="collab-section">
-          <div className="collab-heading">Top collaborators (quantum)</div>
+          <div className="collab-heading">Top collaborators ({record ? fieldName : "quantum"})</div>
           {topCoauthors.length > 0 && (
             <div className="collab-row">
               {topCoauthors.map((c) =>

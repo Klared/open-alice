@@ -5,7 +5,7 @@ import type { PaperCounts, Person } from "../../types";
 import { NORDICS_SCOPE, countryOfScope, isGeoScope, labelForScope } from "../../lib/institutions";
 import { taxScopeAllowed } from "../../lib/taxonomy";
 import { drawnPeople, isScatterMode } from "../../lib/representation";
-import { PERSON_SORT_LABELS, PLACE_SORT_LABELS, rosterRows, rosterRowsOfTotals, rowValue, sortRoster, type RosterMetric, type RosterRow } from "../../lib/scopeRoster";
+import { PERSON_SORT_LABELS, PLACE_SORT_LABELS, rosterRows, rosterRowsOfField, rosterRowsOfTotals, rowValue, sortRoster, type RosterMetric, type RosterRow } from "../../lib/scopeRoster";
 import { AnimatedNumber } from "../AnimatedNumber";
 import CountryFlag from "../GeoView/CountryFlag";
 import InstitutionIsotype from "../GeoView/InstitutionIsotype";
@@ -22,8 +22,10 @@ interface ScopePanelProps {
   people: Person[];
   paperCounts: PaperCounts | null;
   universityCountries: Map<string, string>;
-  /** Set for a field that has only totals: the places are listed from these. */
+  /** Set for the fields other than Quantum: their places are listed from these. */
   totals: FieldTotals | null;
+  /** That field's first year of the period, or null when it has no named researchers and so only a map. */
+  fieldCutoff: number | null;
 }
 
 const TITLE_SWAP_MS = 380;
@@ -67,10 +69,10 @@ type FoldStage = "open" | "folding" | "folded" | "unfolding";
 const STAGE_MS = 300;
 const PANEL_FOLDED_WIDTH = 220;
 
-export default function ScopePanel({ people, paperCounts, universityCountries, totals }: ScopePanelProps) {
+export default function ScopePanel({ people, paperCounts, universityCountries, totals, fieldCutoff }: ScopePanelProps) {
   const { state, dispatch } = useAppState();
   // A field with only totals has one view, whatever Quantum was left in.
-  const mapMode = totals ? "geo" : state.mapMode;
+  const mapMode = totals && fieldCutoff == null ? "geo" : state.mapMode;
   const { id: inspectedId, source: inspectedFrom, setHover } = useScopeHover();
   const setSlot = usePanelSlotTarget();
   const scope = state.scope;
@@ -107,18 +109,18 @@ export default function ScopePanel({ people, paperCounts, universityCountries, t
   );
 
   const rows = useMemo(() => {
-    if (totals) return rosterRowsOfTotals(totals, scope);
+    if (totals) return personLevel ? rosterRowsOfField(population, scope, fieldCutoff ?? 0) : rosterRowsOfTotals(totals, scope);
     let all = rosterRows(population, scope, universityCountries, paperCounts, state.timeWindow, !filterHolders);
     // The Disciplines wheel covers fewer places than the other views; list only those it can open.
     if (mapMode === "taxonomy" && !personLevel) all = all.filter((r) => taxScopeAllowed(r.id));
     return all;
-  }, [totals, population, scope, universityCountries, paperCounts, state.timeWindow, filterHolders, mapMode, personLevel]);
+  }, [totals, fieldCutoff, population, scope, universityCountries, paperCounts, state.timeWindow, filterHolders, mapMode, personLevel]);
 
   // Totals have no citations, so a preference for them falls back to people.
   const placeSort: PlaceSort = totals && state.placeSort === "citations" ? "people" : state.placeSort;
   const sort = personLevel ? state.personSort : placeSort;
   const sortLabels = Object.fromEntries(
-    Object.entries(personLevel ? PERSON_SORT_LABELS : PLACE_SORT_LABELS).filter(([key]) => !totals || key !== "citations"),
+    Object.entries(personLevel ? PERSON_SORT_LABELS : PLACE_SORT_LABELS).filter(([key]) => !totals || personLevel || key !== "citations"),
   );
   // A domain picked in Geo's pie narrows the places to those active in it and
   // ranks them by their amount in it, in the sort's unit (A–Z stays A–Z).

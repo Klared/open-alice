@@ -2,6 +2,8 @@
 // open-alice-data/pipeline/build_person_papers.py, sharded by OpenAlex author
 // number so opening one person fetches a single ~0.4 MB file.
 
+import type { FieldPaperRow, FieldPaperShard } from "../types/fieldPeople";
+
 export const PERSON_PAPER_SHARDS = 64; // keep in sync with build_person_papers.py
 
 export interface PersonPaper {
@@ -29,26 +31,27 @@ export interface PersonPaper {
 export type Row = [number, number, number, number, number, number, number, string, string, number?, number?, number?];
 type Shard = Record<string, Row[]>;
 
-const shardCache = new Map<number, Promise<Shard>>();
+const fileCache = new Map<string, Promise<unknown>>();
 
 function shardOf(personId: string): number {
   const n = Number(personId.split("/A")[1]);
   return Number.isFinite(n) ? n % PERSON_PAPER_SHARDS : 0;
 }
 
-function loadShard(shard: number): Promise<Shard> {
-  let p = shardCache.get(shard);
+/** One file of papers; `dir` is the folder of a field other than Quantum. */
+function loadShard<T = Shard>(shard: number, dir = ""): Promise<T> {
+  const path = `${dir}person_papers/${String(shard).padStart(2, "0")}.json`;
+  let p = fileCache.get(path);
   if (!p) {
-    const name = String(shard).padStart(2, "0");
-    p = fetch(`data/person_papers/${name}.json`).then((res) => {
-      if (!res.ok) throw new Error(`person_papers/${name}.json: HTTP ${res.status}`);
-      return res.json() as Promise<Shard>;
+    p = fetch(`data/${path}`).then((res) => {
+      if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+      return res.json();
     });
     // Don't cache failures — a retry should refetch.
-    p.catch(() => shardCache.delete(shard));
-    shardCache.set(shard, p);
+    p.catch(() => fileCache.delete(path));
+    fileCache.set(path, p);
   }
-  return p;
+  return p as Promise<T>;
 }
 
 /** Per-person raw rows for everyone, merged across all shards (~23 MB; fetched once, then cached). */
@@ -99,6 +102,37 @@ export async function fetchPersonPapers(personId: string): Promise<PersonPaper[]
     fwci: fwci != null && fwci >= 0 ? fwci : null,
   }));
 }
+
+/** A paper of a field other than Quantum. It has no shares and no topic position. */
+export interface FieldPaper {
+  wid: number;
+  /** 0 when unknown. */
+  year: number;
+  citations: number;
+  authors: number;
+  /** Positions in the field's subfield order; empty when it is in none. */
+  subfields: number[];
+  title: string;
+  doi: string;
+  /** False when only its title was available, so it was never assigned. */
+  hasAbstract: boolean;
+}
+
+/** Newest first; within a year the most cited first. */
+export function fieldPapersOf(rows: FieldPaperRow[]): FieldPaper[] {
+  return rows
+    .map(([wid, year, citations, authors, subfields, title, doi, hasAbstract]) => ({ wid, year, citations, authors, subfields, title, doi, hasAbstract }))
+    .sort((a, b) => b.year - a.year || b.citations - a.citations || a.wid - b.wid);
+}
+
+export async function fetchFieldPapers(field: string, personId: string): Promise<FieldPaper[]> {
+  const shard = await loadShard<FieldPaperShard>(shardOf(personId), `fields/${field}/`);
+  return fieldPapersOf(shard[personId] ?? []);
+}
+
+/** A subfield's position, or "none" for the papers that are in no subfield. */
+export type PaperPick = number | "none";
+export const isPicked = (p: FieldPaper, pick: PaperPick) => (pick === "none" ? p.subfields.length === 0 : p.subfields.includes(pick));
 
 /** True when the paper has a UMAP position (the Topics view can place it). */
 export const hasUmap = (p: PersonPaper): p is PersonPaper & { ux: number; uy: number } => p.ux != null && p.uy != null;

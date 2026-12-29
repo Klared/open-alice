@@ -71,10 +71,16 @@ subfield IDs, names and definitions: regenerate it there, never edit it here. `s
 the contract, such as one whose subfields are not in the order of the prototype vectors.
 
 - **Quantum** uses the shares in `people_viz.json`. Outside Geo, a subfield shows the people whose strongest share it is.
-- **Photonics and Nanofabrication** publish totals only: researchers and papers per country, institution and period, which
-  the map and its panel draw. No researcher is named, so the other views are Quantum only. Their subfields are provisional:
+- **Photonics and Nanofabrication** publish totals: researchers and papers per country, institution and period, which the
+  map and its panel draw. Axes, Domains, List and the profiles also need `public/data/fields/<field>/` (the format is in
+  `src/types/fieldPeople.ts`), written by `pipeline/export_field_people.py` in open-alice-data. Those files name people, so
+  git ignores them; a build without them, or with files that do not fit the manifest, only has the map. There are no
+  Disciplines and no patents for these fields. Their subfields are provisional:
   open-alice-data puts a paper in every subfield whose score cutoff it reaches, so a paper can be in several or in none, and
   subfield numbers do not add up to the field. The rule and its version are under `membership` in the manifest.
+
+A link opens a researcher: `?researcher=A123` in the list, and `&researcherView=popup` in a window of their own. Quantum
+comes first, then the other fields; `&field=photonics` or `&field=nanofabrication` asks for the profile in that field.
 
 ## Deploy to S3
 

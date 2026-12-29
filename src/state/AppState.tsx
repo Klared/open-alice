@@ -4,6 +4,7 @@ import { NORDICS_SCOPE, isGeoScope } from "../lib/institutions";
 import { taxScopeAllowed } from "../lib/taxonomy";
 import { representationFor } from "../lib/representation";
 import { enterHistoryEntry } from "../lib/navHistory";
+import { fieldViewFor, NAMED_FIELDS } from "../lib/fieldData";
 import type { ShardId } from "../lib/shards";
 
 /** How the scope panel orders countries and universities. */
@@ -44,6 +45,8 @@ export interface AppState {
   subfield: keyof DomainShares | null;
   /** The same for the other fields: the ID of a subfield in the shard manifest. */
   niche: string | null;
+  /** The fields other than Quantum whose researchers have loaded. Without them such a field only has its map. */
+  namedFields: readonly ShardId[];
 }
 
 // The few display choices worth keeping between visits. Scope, search, the
@@ -120,20 +123,23 @@ function baseInitialState(): AppState {
     shard: "quantum",
     subfield: null,
     niche: null,
+    namedFields: [],
   };
 }
 
 function createInitialState(): AppState {
   const state = { ...baseInitialState(), ...loadPreferences() };
   // A link to a researcher: ?researcher=A5035932611 opens them in the list, and
-  // adding &researcherView=popup opens their details window instead.
+  // adding &researcherView=popup opens their details window instead. With
+  // &field=photonics (or nanofabrication) it is their profile in that field.
   if (typeof window !== "undefined") {
     const params = new URLSearchParams(window.location.search);
     const researcher = params.get("researcher");
     if (researcher && /^A\d+$/.test(researcher)) {
       const id = `https://openalex.org/${researcher}`;
       const popup = params.get("researcherView") === "popup";
-      return { ...state, mapMode: "list", pinnedPersonId: popup ? null : id, explorerPersonId: popup ? id : null };
+      const shard = NAMED_FIELDS.find((f) => f === params.get("field")) ?? "quantum";
+      return { ...state, shard, mapMode: "list", pinnedPersonId: popup ? null : id, explorerPersonId: popup ? id : null };
     }
   }
   return state;
@@ -161,6 +167,8 @@ type Action =
   | { type: "SET_SUBFIELD"; subfield: keyof DomainShares | null }
   | { type: "SET_NICHE"; niche: string | null }
   | { type: "REVEAL_PERSON" }
+  | { type: "FIELD_NAMED"; shard: ShardId }
+  | { type: "OPEN_IN_FIELD"; shard: ShardId; id: string; scope: string; window: TimeWindow; popup?: boolean }
   | { type: "RESTORE"; state: AppState };
 
 // Which view a scope change lands in. Geo only draws regions, so a university
@@ -172,6 +180,12 @@ function nextMapMode(mode: MapMode, scope: string): MapMode {
   if (mode === "taxonomy") return taxScopeAllowed(scope) ? mode : geo ? "geo" : "cartesian";
   if (geo) return "geo";
   return taxScopeAllowed(scope) ? "taxonomy" : "cartesian";
+}
+
+/** Keeps a field other than Quantum in a view it has, once its researchers are there, and drops the Quantum-only patent filter. */
+function settle(state: AppState): AppState {
+  if (state.shard === "quantum" || !state.namedFields.includes(state.shard)) return state;
+  return { ...state, mapMode: fieldViewFor(state.mapMode, isGeoScope(state.scope)), patentHolders: false };
 }
 
 // A summary that fills the canvas (box plots, density) or the Domains triangle
@@ -192,12 +206,15 @@ function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
     case "SET_SCOPE": {
       if (action.scope === state.scope) return state;
-      const next = { ...state, scope: action.scope, mapMode: state.shard === "quantum" ? nextMapMode(state.mapMode, action.scope) : state.mapMode, pinnedPersonId: null };
-      // The other fields have one view, the map; Quantum keeps the one it was left in.
-      if (state.shard !== "quantum") return next;
+      const next = settle({ ...state, scope: action.scope, mapMode: state.shard === "quantum" ? nextMapMode(state.mapMode, action.scope) : state.mapMode, pinnedPersonId: null });
+      // A field without researcher data has one view, the map; Quantum keeps the one it was left in.
+      if (state.shard !== "quantum" && !state.namedFields.includes(state.shard)) return next;
+      // Going from the map into a university, the panel is where its researchers are named: leave it as it is.
+      if (state.shard !== "quantum" && next.mapMode !== state.mapMode) return next;
       return { ...next, panelMinimized: panelOnArrival(state, next) };
     }
     case "SET_MAP": {
+      if (state.shard !== "quantum" && action.mode === "taxonomy") return state;
       // Geo draws regions only: picking it from a university shows that
       // university's country (the caller resolves it), or the Nordics.
       const scope = action.mode === "geo" && !isGeoScope(state.scope) ? (action.scope ?? NORDICS_SCOPE) : state.scope;
@@ -224,7 +241,7 @@ function reducer(state: AppState, action: Action): AppState {
       return next;
     }
     case "SET_PATENT_HOLDERS":
-      return action.on === state.patentHolders ? state : { ...state, patentHolders: action.on, pinnedPersonId: null };
+      return action.on === state.patentHolders || state.shard !== "quantum" ? state : { ...state, patentHolders: action.on, pinnedPersonId: null };
     case "SET_PLACE_SORT": {
       if (action.sort === state.placeSort) return state;
       const next = { ...state, placeSort: action.sort };
@@ -242,7 +259,7 @@ function reducer(state: AppState, action: Action): AppState {
     case "SET_SHARD":
       if (action.shard === state.shard) return state;
       // Place, period and view stay; what was picked inside the old field does not.
-      return {
+      return settle({
         ...state,
         shard: action.shard,
         mapMode: action.shard === "quantum" ? nextMapMode(state.mapMode, state.scope) : state.mapMode,
@@ -253,17 +270,34 @@ function reducer(state: AppState, action: Action): AppState {
         explorerPersonId: null,
         search: "",
         searchOpen: false,
-      };
+      });
+    case "FIELD_NAMED":
+      return state.namedFields.includes(action.shard) ? state : settle({ ...state, namedFields: [...state.namedFields, action.shard] });
+    case "OPEN_IN_FIELD":
+      // The profile the same researcher has in another field, in its list.
+      return settle({
+        ...state,
+        shard: action.shard,
+        mapMode: "list",
+        scope: action.scope,
+        timeWindow: action.window,
+        subfield: null,
+        niche: null,
+        focusPersonId: null,
+        pinnedPersonId: action.popup ? null : action.id,
+        explorerPersonId: action.popup ? action.id : null,
+      });
     case "SET_SUBFIELD":
-      // Only Quantum has data its people can be told apart by; the other fields have totals (SET_NICHE).
+      // The subfields of the other fields are picked with SET_NICHE.
       if (action.subfield === state.subfield || state.shard !== "quantum") return state;
       // The list keeps an open row, as it does for its other filters.
       return { ...state, subfield: action.subfield, pinnedPersonId: state.mapMode === "list" ? state.pinnedPersonId : null };
     case "SET_NICHE":
-      return action.niche === state.niche || state.shard === "quantum" ? state : { ...state, niche: action.niche };
+      if (action.niche === state.niche || state.shard === "quantum") return state;
+      return { ...state, niche: action.niche, pinnedPersonId: state.mapMode === "list" ? state.pinnedPersonId : null };
     case "REVEAL_PERSON":
       // The researcher just asked for is outside the picked subfield: widen to the whole field, keep them.
-      return state.subfield ? { ...state, subfield: null } : state;
+      return state.subfield || state.niche ? { ...state, subfield: null, niche: null } : state;
     case "SET_FIELD_LABELS": {
       const next = {
         ...state,
@@ -295,7 +329,8 @@ function reducer(state: AppState, action: Action): AppState {
     case "RESTORE":
       // Back and Forward bring back what was chosen, not what a view is
       // showing this moment (the field names come and go with exploring).
-      return { ...action.state, fieldLabelsShown: state.fieldLabelsShown, fieldLabelsRequest: state.fieldLabelsRequest };
+      // Which fields have loaded is a fact of now, too.
+      return settle({ ...action.state, namedFields: state.namedFields, fieldLabelsShown: state.fieldLabelsShown, fieldLabelsRequest: state.fieldLabelsRequest });
     default:
       return state;
   }

@@ -28,3 +28,6 @@ dist-ssr
 
 # Tooling
 .codegraph
+
+# Named researchers of the other fields: local only (src/types/fieldPeople.ts)
+/public/data/fields/

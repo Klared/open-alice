@@ -77,10 +77,15 @@ export function hexagonPath(r: number): string {
   return d + "Z";
 }
 
-/** count -> fill-opacity, linear ramp between HEX_MIN_A and HEX_MAX_A. */
-export function hexAlpha(count: number, maxCount: number): number {
+/**
+ * count -> fill-opacity between HEX_MIN_A and HEX_MAX_A, linear unless `log`:
+ * for a field where a few cells hold most people, which would leave every
+ * other cell equally pale.
+ */
+export function hexAlpha(count: number, maxCount: number, log = false): number {
   if (maxCount <= 1) return HEX_MAX_A;
-  return HEX_MIN_A + (HEX_MAX_A - HEX_MIN_A) * ((count - 1) / (maxCount - 1));
+  const share = log ? Math.log(count) / Math.log(maxCount) : (count - 1) / (maxCount - 1);
+  return HEX_MIN_A + (HEX_MAX_A - HEX_MIN_A) * share;
 }
 
 /** "rgb(r, g, b)" (as returned by domainColorOf) -> an [r,g,b] tuple. */

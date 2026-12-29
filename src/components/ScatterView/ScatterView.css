@@ -474,3 +474,79 @@
   font-size: 10.5px;
   color: var(--ink-faint);
 }
+
+/* ---------- The other fields: polygon labels, note, empty message ---------- */
+/* Dots get small where many people share a mix: an unseen rim keeps them easy to point at. */
+.scatter-view[data-field] .point:not(.inspected, .pinned) {
+  stroke: transparent;
+  stroke-width: 3px;
+}
+
+.pole-poly {
+  line-height: 1.25;
+  white-space: nowrap;
+  text-align: center;
+  transform: translate(-50%, -50%);
+}
+
+.pole-poly.start {
+  text-align: left;
+  transform: translate(0, -50%);
+}
+
+.pole-poly.end {
+  text-align: right;
+  transform: translate(-100%, -50%);
+}
+
+.poly-labels.compact .pole {
+  font-size: 11px;
+}
+
+.field-note {
+  position: absolute;
+  right: calc(24px + var(--scope-view-shift, 0px));
+  bottom: 20px;
+  z-index: 15;
+  max-width: 320px;
+  font-family: var(--sans);
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: right;
+  text-wrap: balance;
+  color: var(--ink-dim);
+  background: color-mix(in srgb, var(--paper) 88%, transparent);
+  transition: right 300ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.field-note p {
+  margin: 0;
+}
+
+.field-note .field-note-count {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.field-empty {
+  position: absolute;
+  top: 50%;
+  z-index: 5;
+  width: min(340px, 60%);
+  padding: 14px 16px;
+  transform: translate(-50%, -50%);
+  background: var(--paper);
+  font-family: var(--serif);
+  font-size: 16px;
+  line-height: 1.4;
+  text-align: center;
+  color: var(--ink-dim);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scatter-view[data-field] .point,
+  .field-note {
+    transition: none;
+    animation: none;
+  }
+}

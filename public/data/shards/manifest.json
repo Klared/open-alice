@@ -2,7 +2,7 @@
   "schema_version": 1,
   "source": {
     "repo": "Klared/open-alice-data",
-    "commit": "1f2d4f72daf2a4bb245823e90bb02c2e4fea3449"
+    "commit": "4be1814b6f928d7745b859f38ff94e5b5adce2d5"
   },
   "prototypes": {
     "version": "2.0.0",
@@ -250,29 +250,29 @@
           }
         },
         "authorships": 84307,
-        "researchers": 12906,
+        "researchers": 12899,
         "profiles": {
           "min_works": 4,
           "all": {
-            "total": 3720,
+            "total": 3713,
             "by_country": {
-              "DK": 1133,
+              "DK": 1131,
               "EE": 44,
-              "FI": 557,
+              "FI": 556,
               "IS": 22,
-              "LT": 396,
+              "LT": 395,
               "LV": 106,
               "NO": 164,
-              "SE": 1298
+              "SE": 1295
             },
             "by_institution": {
               "Aalborg University": 36,
-              "Aalto University": 222,
+              "Aalto University": 221,
               "Aarhus University": 88,
-              "Center for Physical Sciences and Technology": 163,
-              "Chalmers": 381,
+              "Center for Physical Sciences and Technology": 162,
+              "Chalmers": 379,
               "Gothenburg": 25,
-              "KTH": 413,
+              "KTH": 412,
               "Kaunas University of Technology": 51,
               "LUT University": 5,
               "Linköping University": 145,
@@ -286,7 +286,7 @@
               "Stockholm University": 22,
               "Tallinn University of Technology": 8,
               "Tampere University": 121,
-              "Technical University of Denmark (DTU)": 831,
+              "Technical University of Denmark (DTU)": 829,
               "UiT The Arctic University of Norway": 24,
               "Umeå University": 42,
               "University of Agder (UiA)": 1,
@@ -308,23 +308,23 @@
             }
           },
           "last5": {
-            "total": 1903,
+            "total": 1899,
             "by_country": {
               "DK": 510,
               "EE": 21,
-              "FI": 374,
+              "FI": 373,
               "IS": 13,
-              "LT": 270,
+              "LT": 269,
               "LV": 85,
               "NO": 84,
-              "SE": 546
+              "SE": 544
             },
             "by_institution": {
               "Aalborg University": 17,
-              "Aalto University": 152,
+              "Aalto University": 151,
               "Aarhus University": 40,
-              "Center for Physical Sciences and Technology": 117,
-              "Chalmers": 159,
+              "Center for Physical Sciences and Technology": 116,
+              "Chalmers": 157,
               "Gothenburg": 13,
               "KTH": 133,
               "Kaunas University of Technology": 47,
@@ -361,25 +361,25 @@
             }
           },
           "last10": {
-            "total": 2582,
+            "total": 2577,
             "by_country": {
               "DK": 727,
               "EE": 34,
-              "FI": 463,
+              "FI": 462,
               "IS": 15,
-              "LT": 332,
+              "LT": 331,
               "LV": 95,
               "NO": 120,
-              "SE": 796
+              "SE": 793
             },
             "by_institution": {
               "Aalborg University": 23,
-              "Aalto University": 195,
+              "Aalto University": 194,
               "Aarhus University": 57,
-              "Center for Physical Sciences and Technology": 144,
-              "Chalmers": 222,
+              "Center for Physical Sciences and Technology": 143,
+              "Chalmers": 220,
               "Gothenburg": 16,
-              "KTH": 218,
+              "KTH": 217,
               "Kaunas University of Technology": 50,
               "LUT University": 5,
               "Linköping University": 100,
@@ -586,7 +586,7 @@
             "profiles": {
               "min_works": 4,
               "all": {
-                "total": 1074,
+                "total": 1073,
                 "by_country": {
                   "DK": 488,
                   "EE": 5,
@@ -595,14 +595,14 @@
                   "LT": 19,
                   "LV": 49,
                   "NO": 42,
-                  "SE": 391
+                  "SE": 390
                 },
                 "by_institution": {
                   "Aalborg University": 10,
                   "Aalto University": 29,
                   "Aarhus University": 15,
                   "Center for Physical Sciences and Technology": 5,
-                  "Chalmers": 175,
+                  "Chalmers": 174,
                   "KTH": 171,
                   "Linköping University": 13,
                   "Lund": 21,
@@ -629,7 +629,7 @@
                 }
               },
               "last5": {
-                "total": 378,
+                "total": 377,
                 "by_country": {
                   "DK": 148,
                   "EE": 2,
@@ -638,14 +638,14 @@
                   "LT": 5,
                   "LV": 40,
                   "NO": 12,
-                  "SE": 125
+                  "SE": 124
                 },
                 "by_institution": {
                   "Aalborg University": 2,
                   "Aalto University": 20,
                   "Aarhus University": 9,
                   "Center for Physical Sciences and Technology": 2,
-                  "Chalmers": 59,
+                  "Chalmers": 58,
                   "KTH": 39,
                   "Linköping University": 8,
                   "Lund": 14,
@@ -668,7 +668,7 @@
                 }
               },
               "last10": {
-                "total": 561,
+                "total": 560,
                 "by_country": {
                   "DK": 232,
                   "EE": 3,
@@ -677,14 +677,14 @@
                   "LT": 5,
                   "LV": 46,
                   "NO": 19,
-                  "SE": 194
+                  "SE": 193
                 },
                 "by_institution": {
                   "Aalborg University": 4,
                   "Aalto University": 23,
                   "Aarhus University": 11,
                   "Center for Physical Sciences and Technology": 2,
-                  "Chalmers": 95,
+                  "Chalmers": 94,
                   "KTH": 69,
                   "Linköping University": 9,
                   "Lund": 15,
@@ -1130,11 +1130,11 @@
             "profiles": {
               "min_works": 4,
               "all": {
-                "total": 1519,
+                "total": 1516,
                 "by_country": {
-                  "DK": 497,
+                  "DK": 495,
                   "EE": 21,
-                  "FI": 255,
+                  "FI": 254,
                   "IS": 7,
                   "LT": 162,
                   "LV": 63,
@@ -1143,7 +1143,7 @@
                 },
                 "by_institution": {
                   "Aalborg University": 16,
-                  "Aalto University": 78,
+                  "Aalto University": 77,
                   "Aarhus University": 41,
                   "Center for Physical Sciences and Technology": 80,
                   "Chalmers": 144,
@@ -1161,7 +1161,7 @@
                   "Stockholm University": 2,
                   "Tallinn University of Technology": 2,
                   "Tampere University": 65,
-                  "Technical University of Denmark (DTU)": 374,
+                  "Technical University of Denmark (DTU)": 372,
                   "UiT The Arctic University of Norway": 21,
                   "Umeå University": 16,
                   "University of Agder (UiA)": 1,
@@ -1231,11 +1231,11 @@
                 }
               },
               "last10": {
-                "total": 923,
+                "total": 922,
                 "by_country": {
                   "DK": 264,
                   "EE": 13,
-                  "FI": 191,
+                  "FI": 190,
                   "IS": 3,
                   "LT": 109,
                   "LV": 54,
@@ -1244,7 +1244,7 @@
                 },
                 "by_institution": {
                   "Aalborg University": 10,
-                  "Aalto University": 62,
+                  "Aalto University": 61,
                   "Aarhus University": 22,
                   "Center for Physical Sciences and Technology": 57,
                   "Chalmers": 67,
@@ -1688,11 +1688,11 @@
           }
         },
         "authorships": 24980,
-        "researchers": 6844,
+        "researchers": 6841,
         "profiles": {
           "min_works": 4,
           "all": {
-            "total": 1434,
+            "total": 1433,
             "by_country": {
               "DK": 221,
               "EE": 37,
@@ -1701,7 +1701,7 @@
               "LT": 166,
               "LV": 16,
               "NO": 74,
-              "SE": 614
+              "SE": 613
             },
             "by_institution": {
               "Aalborg University": 7,
@@ -1713,7 +1713,7 @@
               "KTH": 132,
               "Kaunas University of Technology": 43,
               "LUT University": 7,
-              "Linköping University": 186,
+              "Linköping University": 185,
               "Lund": 116,
               "Norwegian University of Science and Technology (NTNU)": 35,
               "Reykjavík University": 1,
@@ -1742,7 +1742,7 @@
             }
           },
           "last5": {
-            "total": 699,
+            "total": 698,
             "by_country": {
               "DK": 95,
               "EE": 20,
@@ -1751,7 +1751,7 @@
               "LT": 102,
               "LV": 8,
               "NO": 43,
-              "SE": 270
+              "SE": 269
             },
             "by_institution": {
               "Aalborg University": 3,
@@ -1763,7 +1763,7 @@
               "KTH": 48,
               "Kaunas University of Technology": 23,
               "LUT University": 1,
-              "Linköping University": 105,
+              "Linköping University": 104,
               "Lund": 61,
               "Norwegian University of Science and Technology (NTNU)": 23,
               "Riga Technical University": 2,
@@ -1789,7 +1789,7 @@
             }
           },
           "last10": {
-            "total": 1006,
+            "total": 1005,
             "by_country": {
               "DK": 153,
               "EE": 28,
@@ -1798,7 +1798,7 @@
               "LT": 138,
               "LV": 10,
               "NO": 62,
-              "SE": 386
+              "SE": 385
             },
             "by_institution": {
               "Aalborg University": 4,
@@ -1810,7 +1810,7 @@
               "KTH": 74,
               "Kaunas University of Technology": 31,
               "LUT University": 3,
-              "Linköping University": 136,
+              "Linköping University": 135,
               "Lund": 86,
               "Norwegian University of Science and Technology (NTNU)": 32,
               "Reykjavík University": 1,
@@ -2007,7 +2007,7 @@
             "profiles": {
               "min_works": 4,
               "all": {
-                "total": 1177,
+                "total": 1176,
                 "by_country": {
                   "DK": 146,
                   "EE": 37,
@@ -2016,7 +2016,7 @@
                   "LT": 94,
                   "LV": 15,
                   "NO": 66,
-                  "SE": 553
+                  "SE": 552
                 },
                 "by_institution": {
                   "Aalborg University": 4,
@@ -2028,7 +2028,7 @@
                   "KTH": 99,
                   "Kaunas University of Technology": 36,
                   "LUT University": 3,
-                  "Linköping University": 182,
+                  "Linköping University": 181,
                   "Lund": 114,
                   "Norwegian University of Science and Technology (NTNU)": 29,
                   "Reykjavík University": 1,
@@ -2057,7 +2057,7 @@
                 }
               },
               "last5": {
-                "total": 525,
+                "total": 524,
                 "by_country": {
                   "DK": 52,
                   "EE": 19,
@@ -2066,7 +2066,7 @@
                   "LT": 52,
                   "LV": 8,
                   "NO": 32,
-                  "SE": 227
+                  "SE": 226
                 },
                 "by_institution": {
                   "Aalborg University": 3,
@@ -2077,7 +2077,7 @@
                   "Gothenburg": 1,
                   "KTH": 22,
                   "Kaunas University of Technology": 22,
-                  "Linköping University": 103,
+                  "Linköping University": 102,
                   "Lund": 54,
                   "Norwegian University of Science and Technology (NTNU)": 17,
                   "Riga Technical University": 2,
@@ -2103,7 +2103,7 @@
                 }
               },
               "last10": {
-                "total": 775,
+                "total": 774,
                 "by_country": {
                   "DK": 87,
                   "EE": 26,
@@ -2112,7 +2112,7 @@
                   "LT": 67,
                   "LV": 9,
                   "NO": 53,
-                  "SE": 333
+                  "SE": 332
                 },
                 "by_institution": {
                   "Aalborg University": 4,
@@ -2123,7 +2123,7 @@
                   "Gothenburg": 1,
                   "KTH": 49,
                   "Kaunas University of Technology": 25,
-                  "Linköping University": 132,
+                  "Linköping University": 131,
                   "Lund": 81,
                   "Norwegian University of Science and Technology (NTNU)": 24,
                   "Reykjavík University": 1,

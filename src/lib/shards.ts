@@ -1,4 +1,5 @@
 import type { DomainShares, PaperCounts, PaperCountsWindow } from "../types";
+import type { FieldAxes } from "../types/fieldPeople";
 
 // The broad fields ("Shards") and their subfields. What a subfield means, its
 // ID and its definition come from open-alice-data through data/shards/manifest.json
@@ -44,6 +45,8 @@ const NICHE_COLORS: Record<string, string> = {
   "nanofabrication.characterization_metrology": "#219684",
   "nanofabrication.integration_packaging": "#c75d88",
 };
+
+const nicheColour = (id: string) => NICHE_COLORS[id] ?? "#5f5f58";
 
 /** Totals of one field, without anything about single papers or people. */
 export interface ShardCounts {
@@ -304,7 +307,7 @@ export function fieldTotals(manifest: ShardManifest | null, shard: ShardId, wind
     : field.subfields.map(({ id, name }) => ({
         id,
         label: name,
-        colour: NICHE_COLORS[id] ?? "#5f5f58",
+        colour: nicheColour(id),
         people: subfields[id].profiles[window],
         papers: subfields[id].works[window],
         test: manifest.membership!.subfields[id].test,
@@ -323,6 +326,13 @@ export function fieldTotals(manifest: ShardManifest | null, shard: ShardId, wind
     niche: niche?.id ?? null,
     niches,
   };
+}
+
+/** The subfields of a field other than Quantum, in the order its data uses. */
+export function fieldAxes(manifest: ShardManifest | null, shard: ShardId): FieldAxes | null {
+  const field = manifest?.fields.find((f) => f.id === shard);
+  if (!field || shard === "quantum") return null;
+  return { id: shard, name: SHARD_LABELS[shard], subfields: field.subfields.map(({ id, name }) => ({ id, name, colour: nicheColour(id) })) };
 }
 
 function windowForSubfield(counts: PaperCountsWindow, subfield: keyof DomainShares): PaperCountsWindow {

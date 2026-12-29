@@ -17,6 +17,9 @@ const VIEWS: { key: MapMode; label: string; icon: string }[] = [
   { key: "list", label: "List", icon: "ph-list" },
 ];
 
+// The other fields have no disciplines, and four subfields make a square instead of a triangle.
+const FIELD_VIEWS = VIEWS.filter((v) => v.key !== "taxonomy").map((v) => (v.key === "domains" ? { ...v, icon: "ph-diamond" } : v));
+
 function viewAllowed(key: MapMode, scope: string): boolean {
   return key === "taxonomy" ? taxScopeAllowed(scope) : true;
 }
@@ -55,12 +58,16 @@ function Popout({ anchorRef, placement, className, children, id }: PopoutProps) 
 
 interface RailProps {
   people: Person[];
+  /** The country of every university of a field other than Quantum; null in Quantum. */
+  fieldCountries: Map<string, string> | null;
 }
 
-export default function Rail({ people }: RailProps) {
+export default function Rail({ people, fieldCountries }: RailProps) {
   const { state, dispatch } = useAppState();
   const [openMenu, setOpenMenu] = useState<"view" | "config" | null>(null);
-  const uniCountry = useMemo(() => universityCountryMap(people), [people]);
+  const uniCountry = useMemo(() => fieldCountries ?? universityCountryMap(people), [fieldCountries, people]);
+  const quantum = fieldCountries == null;
+  const views = quantum ? VIEWS : FIELD_VIEWS;
   const viewBtnRef = useRef<HTMLButtonElement>(null);
   const configBtnRef = useRef<HTMLButtonElement>(null);
 
@@ -87,9 +94,10 @@ export default function Rail({ people }: RailProps) {
   // The cog only ever holds what applies to the current view.
   const scatter = isScatterMode(state.mapMode);
   const groupingOffered = state.mapMode === "domains" && !isGeoScope(state.scope);
-  const hasConfig = scatter || state.mapMode === "taxonomy";
+  // Its options (patent holders, primary domain, discipline names) are all about Quantum data.
+  const hasConfig = quantum && (scatter || state.mapMode === "taxonomy");
 
-  const active = VIEWS.find((v) => v.key === state.mapMode);
+  const active = views.find((v) => v.key === state.mapMode);
 
   return (
     <>
@@ -112,7 +120,7 @@ export default function Rail({ people }: RailProps) {
         {openMenu === "view" && (
           <Popout id="rail-views" anchorRef={viewBtnRef} placement="below" className="view-menu glass-panel">
             <div role="menu" aria-label="Views">
-              {VIEWS.map((v) => {
+              {views.map((v) => {
                 const allowed = viewAllowed(v.key, state.scope);
                 const current = v.key === state.mapMode;
                 return (

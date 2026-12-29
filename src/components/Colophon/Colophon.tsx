@@ -29,9 +29,11 @@ interface ColophonProps {
   /** Counts of the picked subfield, or of the whole field. */
   paperCounts: PaperCounts | null;
   shardField: ShardField | undefined;
+  /** The researchers of the active field when it is not Quantum and has them. */
+  named: { people: Person[]; countries: Map<string, string>; currentYear: number } | null;
 }
 
-export default function Colophon({ people, paperCounts, shardField }: ColophonProps) {
+export default function Colophon({ people, paperCounts, shardField, named }: ColophonProps) {
   const { state, dispatch } = useAppState();
   const [open, setOpen] = useState(false);
   const [timeOpen, setTimeOpen] = useState(false);
@@ -39,17 +41,17 @@ export default function Colophon({ people, paperCounts, shardField }: ColophonPr
   const rootRef = useRef<HTMLDivElement>(null);
   const coPatents = useContext(CoPatentsContext);
 
-  const uniCountry = useMemo(() => universityCountryMap(people), [people]);
+  const uniCountry = useMemo(() => named?.countries ?? universityCountryMap(people), [named, people]);
 
   // The place picker, as in the sketch: from the New Nordics, any country;
   // from a country, up to the New Nordics or across to another country; from
   // a university, up to its country. Universities are reached in the views.
   const countries = useMemo(() => {
-    const present = new Set(uniCountry.values());
+    const present = new Set(named ? named.people.map((p) => named.countries.get(p.university)) : uniCountry.values());
     return COUNTRY_ORDER.filter((cc) => present.has(cc)).sort((a, b) =>
       labelForScope("country:" + a).localeCompare(labelForScope("country:" + b), "en"),
     );
-  }, [uniCountry]);
+  }, [uniCountry, named]);
   const choices = useMemo((): { scope: string; up: boolean }[] => {
     if (state.scope === NORDICS_SCOPE) return countries.map((cc) => ({ scope: "country:" + cc, up: false }));
     if (state.scope.startsWith("country:")) {
@@ -106,15 +108,15 @@ export default function Colophon({ people, paperCounts, shardField }: ColophonPr
   // out of sync with what's actually included.
   const timeWindowLabels = useMemo<Record<TimeWindow, string>>(() => {
     let oldestYear: number | null = null;
-    for (const p of people) {
+    for (const p of named?.people ?? people) {
       if (p.first_year != null && (oldestYear == null || p.first_year < oldestYear)) oldestYear = p.first_year;
     }
     return {
       all: oldestYear != null ? `Since ${oldestYear}` : "All corpus",
-      last5: `Since ${timeWindowCutoff("last5")}`,
-      last10: `Since ${timeWindowCutoff("last10")}`,
+      last5: `Since ${timeWindowCutoff("last5", named?.currentYear)}`,
+      last10: `Since ${timeWindowCutoff("last10", named?.currentYear)}`,
     };
-  }, [people]);
+  }, [people, named]);
 
   const scopedPeople = useMemo(() => {
     const active = filterByTimeWindow(peopleForScope(people, state.scope, uniCountry), state.timeWindow);

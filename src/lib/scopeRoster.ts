@@ -6,6 +6,7 @@ import { studyInstitutionName } from "./studyInstitutionName";
 import { personPaperCountForWindow } from "./people";
 import type { TimeWindow } from "../types";
 import type { FieldTotals } from "./shards";
+import { citationsSince, papersSince } from "./fieldData";
 
 /** One line of the scope panel: a place to go into, or a researcher to inspect. */
 export interface RosterRow {
@@ -111,7 +112,14 @@ export function rosterRows(
     }));
 }
 
-/** The same rows for a field that has only totals. It names nobody, so a university has none. */
+/** The researchers of a university, for a field other than Quantum. `people` is already narrowed to the period and subfield. */
+export function rosterRowsOfField(people: Person[], university: string, cutoff: number): RosterRow[] {
+  return people
+    .filter((p) => p.university === university)
+    .map((p) => ({ id: p.id, kind: "person", label: p.name, people: 1, papers: papersSince(p, cutoff), citations: citationsSince(p, cutoff) }));
+}
+
+/** The places of a field other than Quantum, from its published totals. */
 export function rosterRowsOfTotals({ people, papers, countries }: FieldTotals, scope: string): RosterRow[] {
   const row = (id: string, kind: RosterRow["kind"], members: number, works: number): RosterRow => ({
     id, kind, label: labelForScope(id), people: members, papers: works, citations: 0,
