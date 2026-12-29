@@ -1,14 +1,13 @@
 import { memo, useId, useMemo, type CSSProperties } from "react";
 import type { MosaicIsland } from "../../lib/mosaic";
 import { PROFILE_SURFACE_SCALE, profileSurfaceOffset } from "../../lib/profileIsland";
-import { paperSquares } from "../../lib/paperSquares";
-import type { PersonPaper } from "../../lib/personPapers";
+import { paperSquares, type SquarePaper } from "../../lib/paperSquares";
 
 /** A larger white face lifted above a desaturated map. */
 export default memo(function ProfileSurface({ island, scale, raised, papers }: {
   island: MosaicIsland; scale: number; raised: boolean;
   /** The researcher's papers: one square each, sized by citations. Plain white until loaded. */
-  papers: PersonPaper[] | null;
+  papers: SquarePaper[] | null;
 }) {
   const squares = useMemo(() => (papers ? paperSquares(papers, island.cell) : []), [papers, island]);
   const cameraScale = Math.max(.01, scale);
@@ -32,9 +31,16 @@ export default memo(function ProfileSurface({ island, scale, raised, papers }: {
         <g transform={`translate(${-cx},${-cy})`}>
           <path d={island.d} fill="#ffffff" filter={`url(#${shadowId})`} />
           <g className="tax-profile-papers">
-            {squares.map((square) => (
-              <path key={square.id} d={square.d} fill={square.fill} stroke="#ffffff" strokeWidth={unit * 1.2} />
-            ))}
+            {squares.map((square) =>
+              square.parts.length === 1 ? (
+                <path key={square.id} d={square.d} fill={square.parts[0].fill} stroke="#ffffff" strokeWidth={unit * 1.2} />
+              ) : (
+                <g key={square.id}>
+                  {square.parts.map((part, i) => <path key={i} d={part.d} fill={part.fill} />)}
+                  <path d={square.d} fill="none" stroke="#ffffff" strokeWidth={unit * 1.2} />
+                </g>
+              ),
+            )}
           </g>
           <path d={island.d} fill="none" stroke="#77817b" strokeOpacity={.7} strokeWidth={unit} />
         </g>

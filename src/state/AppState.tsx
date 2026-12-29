@@ -214,7 +214,6 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...next, panelMinimized: panelOnArrival(state, next) };
     }
     case "SET_MAP": {
-      if (state.shard !== "quantum" && action.mode === "taxonomy") return state;
       // Geo draws regions only: picking it from a university shows that
       // university's country (the caller resolves it), or the Nordics.
       const scope = action.mode === "geo" && !isGeoScope(state.scope) ? (action.scope ?? NORDICS_SCOPE) : state.scope;

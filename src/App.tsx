@@ -7,7 +7,7 @@ import Rail from "./components/Rail/Rail";
 import Colophon from "./components/Colophon/Colophon";
 import ScatterView from "./components/ScatterView/ScatterView";
 import GeoView from "./components/GeoView/GeoView";
-import TaxonomyView from "./components/TaxonomyView/TaxonomyView";
+import TaxonomyView, { type FieldDisciplines } from "./components/TaxonomyView/TaxonomyView";
 import TableView, { PersonDetail } from "./components/TableView/TableView";
 import { DetailContext } from "./components/TableView/DetailContext";
 import ScopePanel from "./components/ScopePanel/ScopePanel";
@@ -48,7 +48,7 @@ function AppInner() {
   const field = useMemo(() => (named ? fieldAxes(manifest, named.field) : null), [named, manifest]);
   const cutoff = named ? fieldCutoff(state.timeWindow, named.current_year) : 0;
   const onlyTotals = totals != null && !named && isGeoScope(state.scope);
-  const waiting = !named && (fieldLoading || fieldLoaded) && (!isGeoScope(state.scope) || state.mapMode === "list");
+  const waiting = !named && (fieldLoading || fieldLoaded) && (!isGeoScope(state.scope) || state.mapMode === "list" || state.mapMode === "taxonomy");
 
   const fieldPeople = useMemo(() => named?.people.map((r) => toPerson(r, state.timeWindow)) ?? NO_PEOPLE, [named, state.timeWindow]);
   const fieldActive = useMemo(() => filterByTimeWindow(fieldPeople, state.timeWindow, named?.current_year), [fieldPeople, state.timeWindow, named]);
@@ -60,6 +60,14 @@ function AppInner() {
   const inScope = (people: Person[]) => (countries ? peopleForScope(people, state.scope, countries) : NO_PEOPLE);
   const fieldListed = useMemo(() => inScope(fieldActive), [fieldActive, state.scope, countries]); // eslint-disable-line react-hooks/exhaustive-deps
   const fieldDrawn = useMemo(() => inScope(fieldInNiche), [fieldInNiche, state.scope, countries]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const disciplines = useMemo<FieldDisciplines | null>(
+    () =>
+      named && field && totals
+        ? { axes: field, file: named, people: fieldPeople, countries: totals.countries, cutoff, niche: state.niche, papers: totals.papers }
+        : null,
+    [named, field, totals, fieldPeople, cutoff, state.niche],
+  );
 
   const universityCountries = useMemo(() => (dataset ? universityCountryMap(dataset.people) : new Map<string, string>()), [dataset]);
 
@@ -104,10 +112,8 @@ function AppInner() {
 
   // Following a link to a researcher outside the picked subfield shows them, in the whole field.
   const askedFor = state.focusPersonId ?? state.pinnedPersonId;
-  const pickedIds = useMemo(
-    () => (named ? state.niche && new Set(fieldInNiche.map((p) => p.id)) : subfieldIds),
-    [named, state.niche, fieldInNiche, subfieldIds],
-  );
+  const fieldNicheIds = useMemo(() => (state.niche ? new Set(fieldInNiche.map((p) => p.id)) : null), [state.niche, fieldInNiche]);
+  const pickedIds = named ? fieldNicheIds : subfieldIds;
   const latestIds = useRef(pickedIds);
   useEffect(() => {
     latestIds.current = pickedIds;
@@ -189,9 +195,11 @@ function AppInner() {
         <ShardUnavailable shard={state.shard} field={shardField} totals={totals} error={manifestError} />
       ) : !onlyTotals && state.mapMode === "taxonomy" ? (
         <TaxonomyView
-          subfieldIds={subfieldIds}
+          key={state.shard}
+          field={disciplines}
+          subfieldIds={named ? fieldNicheIds : subfieldIds}
           paperCounts={windowedSubfieldCounts}
-          collaborations={collaborations}
+          collaborations={shownCollaborations}
           knownPersonIds={knownPersonIds}
         />
       ) : onlyTotals || state.mapMode === "geo" ? (

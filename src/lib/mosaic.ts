@@ -24,9 +24,8 @@ export interface UniAggregateOwner {
   people: number;
   /** How many of this university's quantum papers fall under THIS arc. */
   quantum_papers: number;
-  domain_probs_specter: DomainProbs;
-  domain_top_specter: string;
-  domain_confidence_specter: number;
+  /** Mean colour shares of its people here, weighted by their papers. */
+  shares: Record<string, number>;
   /** Wheel-wide totals for this university, for the "X of Y" hover card. */
   totalPeople: number;
   totalPapers: number;
@@ -112,13 +111,18 @@ const OTHER_KEY = "other" as const;
 type ProbKey = DomainKey | typeof OTHER_KEY;
 const PROB_KEYS: ProbKey[] = ["computing", "communication", "sensing", "other"];
 
-/** Domain-probability lookup for a mosaic owner: prefers the `_specter`
- * fields when present — the same precedence `taxColour` uses for real
- * people. A synthetic university aggregate always carries its blended
- * `_specter`-shaped probs from `uniAggregateEntries`, so it's read directly. */
-export function domainProbsOf(owner: MosaicOwner): DomainProbs {
-  if (isUniOwner(owner)) return owner.domain_probs_specter;
-  return owner.domain_top_specter != null ? owner.domain_probs_specter : owner.domain_probs;
+/** A person's Quantum domain shares: prefers the `_specter` fields when
+ * present — the same precedence `taxColour` uses. */
+export function domainProbsOf(person: TaxPerson): DomainProbs {
+  return person.domain_top_specter != null ? person.domain_probs_specter : person.domain_probs;
+}
+
+/** What the blocks are coloured by: Quantum's domains, or the subfields of another field. */
+export interface MosaicPalette {
+  /** In drawing order. The last one is what is left over: other, or in no subfield. */
+  keys: readonly string[];
+  fills: Record<string, string>;
+  sharesOf: (person: TaxPerson) => Record<string, number>;
 }
 
 function compareById(a: { owner: { id: string } }, b: { owner: { id: string } }): number {
@@ -154,39 +158,35 @@ function uniAggregateEntries(
   totals: Map<string, { people: number; papers: number }>,
   arcName: string,
   arcDepth: number,
+  palette: MosaicPalette,
 ): AggregatedEntry[] {
   interface Group {
     uni: string;
     w: number;
     people: number;
     papers: number;
-    probs: Record<ProbKey, number>;
+    shares: Record<string, number>;
   }
   const byUni = new Map<string, Group>();
   entries.forEach((e) => {
     const uni = e.owner.university || e.owner.institution || "Unknown";
     let g = byUni.get(uni);
     if (!g) {
-      g = { uni, w: 0, people: 0, papers: 0, probs: { computing: 0, communication: 0, sensing: 0, other: 0 } };
+      g = { uni, w: 0, people: 0, papers: 0, shares: Object.fromEntries(palette.keys.map((k) => [k, 0])) };
       byUni.set(uni, g);
     }
     g.w += e.w;
     if (e.w > 0) g.people += 1;
     g.papers += e.w;
-    const pr = domainProbsOf(e.owner);
-    PROB_KEYS.forEach((k) => {
-      g.probs[k] += (pr[k] || 0) * e.w;
+    const own = palette.sharesOf(e.owner);
+    palette.keys.forEach((k) => {
+      g.shares[k] += (own[k] || 0) * e.w;
     });
   });
 
   const out: AggregatedEntry[] = [];
   byUni.forEach((g) => {
-    const total = PROB_KEYS.reduce((s, k) => s + g.probs[k], 0) || 1;
-    const probs = { computing: 0, communication: 0, sensing: 0, other: 0 };
-    PROB_KEYS.forEach((k) => {
-      probs[k] = g.probs[k] / total;
-    });
-    const top = PROB_KEYS.reduce((a, b) => (probs[b] > probs[a] ? b : a));
+    const total = palette.keys.reduce((s, k) => s + g.shares[k], 0) || 1;
     const tot = totals.get(g.uni);
     const owner: UniAggregateOwner = {
       isUni: true,
@@ -195,9 +195,7 @@ function uniAggregateEntries(
       university: g.uni,
       people: g.people,
       quantum_papers: g.papers,
-      domain_probs_specter: probs,
-      domain_top_specter: top === "other" ? "unknown" : top,
-      domain_confidence_specter: probs[top] || 0,
+      shares: Object.fromEntries(palette.keys.map((k) => [k, g.shares[k] / total])),
       totalPeople: tot?.people ?? g.people,
       totalPapers: tot?.papers ?? g.papers,
       arcName,
@@ -311,8 +309,8 @@ function paperTilesForIsland(island: Box, taxR: number, idPrefix: string): RawTi
 /** Deterministic weighted-random domain pick for one tile index, so a mixed
  * island shows a speckled blend of tile colours rather than one flat wash. */
 function paperDomain(owner: MosaicOwner, i: number): ProbKey {
-  const probs = domainProbsOf(owner);
-  const weights: [ProbKey, number][] = PROB_KEYS.map((k) => [k, probs[k] || 0]);
+  const shares: Partial<Record<string, number>> = isUniOwner(owner) ? owner.shares : { ...domainProbsOf(owner) };
+  const weights: [ProbKey, number][] = PROB_KEYS.map((k) => [k, shares[k] || 0]);
   const total = weights.reduce((s, [, w]) => s + w, 0);
   if (total <= 0) return "other";
   const u = hash01(owner.id, "paper-domain" + i) * total;
@@ -330,6 +328,21 @@ function grayAtLightness(l: number): string {
   const v = Math.max(0, Math.min(255, Math.round((l / 100) * 255)));
   return `rgb(${v}, ${v}, ${v})`;
 }
+
+/** The pale wash of a colour that fills a share of a block. */
+export const blockFill = (colour: string) => mixHex(colour, "#ffffff", 0.66);
+export const LEFTOVER_FILL = grayAtLightness(75);
+
+const QUANTUM_PALETTE: MosaicPalette = {
+  keys: PROB_KEYS,
+  fills: {
+    computing: blockFill(DOMAIN_COLORS.computing),
+    communication: blockFill(DOMAIN_COLORS.communication),
+    sensing: blockFill(DOMAIN_COLORS.sensing),
+    other: LEFTOVER_FILL,
+  },
+  sharesOf: (person) => ({ ...domainProbsOf(person) }),
+};
 
 /**
  * Paper tile fill: a pale, per-tile lightness-jittered wash of its domain
@@ -375,6 +388,7 @@ export function buildMosaic(
   continuousDomains = false,
   /** Quantum papers of a person in the selected period; 0 for someone not active in it. */
   weightOf: (p: TaxPerson) => number = (p) => +(p.quantum_papers || 0),
+  palette: MosaicPalette = QUANTUM_PALETTE,
 ): MosaicResult {
   const islands: MosaicIsland[] = [];
   const tiles: MosaicTile[] = [];
@@ -383,7 +397,7 @@ export function buildMosaic(
     const pathKey = taxNodePath(nd);
     const entries = assignedEntriesForArc(nd, people, anchorOf, weightOf);
     if (!entries.some((e) => e.w > 0)) return;
-    const aggregated: AggregatedEntry[] = isCountryWheel ? uniAggregateEntries(entries, uniTotals, nd.data.name, nd.depth) : entries;
+    const aggregated: AggregatedEntry[] = isCountryWheel ? uniAggregateEntries(entries, uniTotals, nd.data.name, nd.depth, palette) : entries;
     if (!aggregated.length) return;
 
     const box: Box = {
@@ -412,14 +426,14 @@ export function buildMosaic(
 
       if (continuousDomains) {
         // Angular slices keep the island's full radial extent, so each
-        // colour's area is proportional to the owner's domain probability.
+        // colour's area is proportional to the owner's share of it.
         // These are profile shares, not individual publications.
-        const probs = domainProbsOf(island.owner);
-        const weights = PROB_KEYS.map((key) => Math.max(0, probs[key] || 0));
-        if (!weights.some((w) => w > 0)) weights[PROB_KEYS.indexOf("other")] = 1;
+        const shares = isUniOwner(island.owner) ? island.owner.shares : palette.sharesOf(island.owner);
+        const weights = palette.keys.map((key) => Math.max(0, shares[key] || 0));
+        if (!weights.some((w) => w > 0)) weights[weights.length - 1] = 1;
         const total = weights.reduce((sum, w) => sum + w, 0);
         let cumulative = 0;
-        PROB_KEYS.forEach((key, index) => {
+        palette.keys.forEach((key, index) => {
           const start = cumulative;
           cumulative += weights[index] / total;
           if (cumulative <= start) return;
@@ -436,7 +450,7 @@ export function buildMosaic(
               islandId,
               ownerId: island.ownerId,
               owner: island.owner,
-              fill: key === "other" ? grayAtLightness(75) : mixHex(DOMAIN_COLORS[key], "#ffffff", 0.66),
+              fill: palette.fills[key],
               d,
               key: `${pathKey}::${island.ownerId}::${key}`,
               arc: pathKey,

@@ -394,6 +394,7 @@ export function anchorNodeFor(
   byPath: Map<string, TaxHierarchyNode>,
   root: TaxHierarchyNode,
 ): TaxHierarchyNode | null {
+  if (!p.tax_path.length) return null; // no topics known: no place on the wheel
   const depth = Math.min(assignedDepth(p), p.tax_path.length);
   for (let i = depth; i >= 1; i--) {
     const nd = byPath.get(p.tax_path.slice(0, i).join("›"));

@@ -6,7 +6,11 @@ import { scaleSqrt } from "d3-scale";
 import { max } from "d3-array";
 import { useAppState } from "../../state/AppState";
 import { useTaxonomyDataset } from "../../hooks/useTaxonomyDataset";
-import type { Collaborations, PaperCounts, TaxPerson } from "../../types";
+import type { Collaborations, PaperCounts, Person, TaxPerson } from "../../types";
+import type { FieldAxes, FieldPeopleFile } from "../../types/fieldPeople";
+import type { PlaceCounts } from "../../lib/shards";
+import { useFieldTaxonomy } from "../../hooks/useFieldTaxonomy";
+import { NO_SUBFIELD, blockPapers, subfieldShares, withDisciplines } from "../../lib/fieldTaxonomy";
 import { fmtInt } from "../../lib/format";
 import { filterByTimeWindow, personPaperCountForWindow } from "../../lib/people";
 import { countryOfScope, labelForScope, NORDICS_SCOPE } from "../../lib/institutions";
@@ -26,14 +30,15 @@ import {
   anchorFor,
   taxColour,
 } from "../../lib/taxonomy";
-import { buildMosaic, isUniOwner, type AnchorEntry, type MosaicIsland, type MosaicOwner, type MosaicTile } from "../../lib/mosaic";
+import { LEFTOVER_FILL, blockFill, buildMosaic, isUniOwner, type AnchorEntry, type MosaicIsland, type MosaicOwner, type MosaicPalette, type MosaicTile } from "../../lib/mosaic";
 import { mergeTiles } from "../../lib/tileLayers";
 import { buildIslandIndex } from "../../lib/islandHitTest";
 import { resolveProfileIsland, profileSurfaceBounds } from "../../lib/profileIsland";
 import { placePersonCard } from "../../lib/taxonomyFocus";
 import { morphWheel, wheelGeometry, type WheelGeometry } from "../../lib/geometryMorph";
 import { PROFILE_CAPTIONS } from "../../lib/profileCaptions";
-import { fetchPersonPapers, type PersonPaper } from "../../lib/personPapers";
+import { fetchFieldPapers, fetchPersonPapers } from "../../lib/personPapers";
+import { fieldSquares, quantumSquares, type SquarePaper } from "../../lib/paperSquares";
 import Tooltip from "../Tooltip/Tooltip";
 import DisciplineCard from "./DisciplineCard";
 import DisciplineCallouts from "./DisciplineCallouts";
@@ -72,6 +77,7 @@ function UniversityCard({
   totalPeople,
   papers,
   totalPapers,
+  allAreas = false,
   x,
   y,
 }: {
@@ -82,6 +88,8 @@ function UniversityCard({
   totalPeople: number;
   papers: number;
   totalPapers: number;
+  /** The papers are all of the university's: how many are in this area is not known without counting some twice. */
+  allAreas?: boolean;
   x: number;
   y: number;
 }) {
@@ -104,7 +112,7 @@ function UniversityCard({
       <div className="tax-card-counts">
         <span>
           <b>{fmtInt(papers)}</b>
-          {papers === totalPapers ? "" : ` of ${fmtInt(totalPapers)}`} papers
+          {papers === totalPapers ? "" : ` of ${fmtInt(totalPapers)}`} papers{allAreas ? " in all areas" : ""}
         </span>
         <span>
           <b>{fmtInt(people)}</b>
@@ -113,6 +121,22 @@ function UniversityCard({
       </div>
     </div>
   );
+}
+
+/** What the wheel of Photonics or Nanofabrication is drawn from. */
+export interface FieldDisciplines {
+  axes: FieldAxes;
+  file: FieldPeopleFile;
+  /** Everyone in the field, whatever the period. */
+  people: Person[];
+  /** The country of every university of the field. */
+  countries: Map<string, string>;
+  /** First year of the period, 0 for all years. */
+  cutoff: number;
+  /** The picked subfield. */
+  niche: string | null;
+  /** Distinct papers per place, in the period and subfield. */
+  papers: PlaceCounts;
 }
 
 interface TaxonomyViewProps {
@@ -127,6 +151,8 @@ interface TaxonomyViewProps {
   knownPersonIds?: Set<string>;
   /** The people of the picked subfield, or null for everyone. */
   subfieldIds?: Set<string> | null;
+  /** Set for the fields other than Quantum. */
+  field?: FieldDisciplines | null;
 }
 
 export default function TaxonomyView({
@@ -134,9 +160,20 @@ export default function TaxonomyView({
   collaborations,
   knownPersonIds,
   subfieldIds = null,
+  field = null,
 }: TaxonomyViewProps = {}) {
   const { state, dispatch } = useAppState();
-  const { data, loading, error } = useTaxonomyDataset();
+  const quantumTree = useTaxonomyDataset(!field);
+  const fieldTree = useFieldTaxonomy(field?.file ?? null);
+  const { loading, error } = field ? fieldTree : quantumTree;
+  const fieldPeople = field?.people;
+  const fieldData = useMemo(
+    () => (fieldTree.file && fieldPeople ? withDisciplines(fieldTree.file, fieldPeople) : null),
+    [fieldTree.file, fieldPeople],
+  );
+  const data = field ? fieldData : quantumTree.data;
+  // The universities the wheel covers, and their countries.
+  const uniCountry = field?.countries ?? TAX_UNI_COUNTRY;
 
   const containerRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -262,23 +299,44 @@ export default function TaxonomyView({
   const basePeople = useMemo<TaxPerson[]>(() => {
     if (!data) return [];
     return wheelCountry
-      ? data.people.filter((p) => TAX_UNI_COUNTRY.get(p.university) === wheelCountry)
+      ? data.people.filter((p) => uniCountry.get(p.university) === wheelCountry)
       : state.scope === NORDICS_SCOPE
-        ? data.people.filter((p) => TAX_UNIS.has(p.university))
+        ? data.people.filter((p) => (field ? uniCountry : TAX_UNIS).has(p.university))
         : data.people.filter((p) => p.university === state.scope);
-  }, [data, wheelCountry, state.scope]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, wheelCountry, state.scope, uniCountry]);
   // Those active in the selected period, and in the picked subfield.
   const scopedPeople = useMemo<TaxPerson[]>(
     () =>
-      (filterByTimeWindow(basePeople, state.timeWindow) as TaxPerson[]).filter((p) => !subfieldIds || subfieldIds.has(p.id)),
-    [basePeople, state.timeWindow, subfieldIds],
+      (filterByTimeWindow(basePeople, state.timeWindow, field?.file.current_year) as TaxPerson[]).filter(
+        (p) => !subfieldIds || subfieldIds.has(p.id),
+      ),
+    [basePeople, state.timeWindow, subfieldIds, field?.file],
   );
   const activeIds = useMemo(() => new Set(scopedPeople.map((p) => p.id)), [scopedPeople]);
-  // A person's block weight: their quantum papers in the period, none when inactive.
+  // A person's block weight: their papers in the period, none when inactive.
+  const cutoff = field?.cutoff ?? 0;
+  const niche = field?.niche ?? null;
+  const isField = field != null;
   const weightOf = useMemo(
-    () => (p: TaxPerson) => (activeIds.has(p.id) ? (personPaperCountForWindow(p, state.timeWindow) ?? p.quantum_papers ?? 0) : 0),
-    [activeIds, state.timeWindow],
+    () => (p: TaxPerson) => {
+      if (!activeIds.has(p.id)) return 0;
+      if (isField) return blockPapers(p, state.timeWindow, cutoff, niche);
+      return personPaperCountForWindow(p, state.timeWindow) ?? p.quantum_papers ?? 0;
+    },
+    [activeIds, state.timeWindow, isField, cutoff, niche],
   );
+  // The subfields of another field colour its blocks; Quantum has its three domains.
+  const axes = field?.axes;
+  const palette = useMemo<MosaicPalette | undefined>(() => {
+    const file = fieldTree.file;
+    if (!axes || !file) return undefined;
+    return {
+      keys: [...axes.subfields.map((s) => s.id), NO_SUBFIELD],
+      fills: { ...Object.fromEntries(axes.subfields.map((s) => [s.id, blockFill(s.colour)])), [NO_SUBFIELD]: LEFTOVER_FILL },
+      sharesOf: (p) => subfieldShares(p, file, axes, state.timeWindow, cutoff, niche),
+    };
+  }, [axes, fieldTree.file, state.timeWindow, cutoff, niche]);
 
   // Left to right: a column for the name cards, the wheel and its field names,
   // centred in the space left of the scope panel. The panel's open width is
@@ -375,11 +433,11 @@ export default function TaxonomyView({
       researchers: inArea.length,
       share: scopedPeople.length ? inArea.length / scopedPeople.length : 0,
       countries: isRegionRoster
-        ? leaders((p) => TAX_UNI_COUNTRY.get(p.university), (cc) => labelForScope(`country:${cc}`))
+        ? leaders((p) => uniCountry.get(p.university), (cc) => labelForScope(`country:${cc}`))
         : null,
       universities: isCountryWheel ? leaders((p) => p.university, studyInstitutionName) : null,
     };
-  }, [pinnedPath, byPath, scopedPeople, anchorOf, isRegionRoster, isCountryWheel]);
+  }, [pinnedPath, byPath, scopedPeople, anchorOf, isRegionRoster, isCountryWheel, uniCountry]);
 
   // Moving to another country or university releases the pin; so does Escape.
   useEffect(() => setPinnedPath(null), [state.scope]);
@@ -393,6 +451,7 @@ export default function TaxonomyView({
   // Country wheel only: each university's wheel-wide {people, papers}, over
   // ALL of scopedPeople (not per-arc) — feeds uniAggregateEntries' "here of
   // total" hover-card math.
+  const fieldPapers = field?.papers.by_institution;
   const uniTotals = useMemo(() => {
     const m = new Map<string, { people: number; papers: number }>();
     if (!isCountryWheel) return m;
@@ -406,14 +465,15 @@ export default function TaxonomyView({
       g.papers += +(p.quantum_papers || 0);
       m.set(uni, g);
     });
-    if (paperCounts?.by_institution) {
+    const distinctPapers = fieldPapers ?? paperCounts?.by_institution;
+    if (distinctPapers) {
       m.forEach((g, uni) => {
-        const distinct = paperCounts.by_institution[uni];
+        const distinct = distinctPapers[uni];
         if (distinct != null) g.papers = distinct;
       });
     }
     return m;
-  }, [isCountryWheel, scopedPeople, paperCounts]);
+  }, [isCountryWheel, scopedPeople, paperCounts, fieldPapers]);
 
   // The full paper-mosaic tile set (+ island boundary outlines) for every
   // occupied arc. Memoized on layout/scope inputs only — NOT on hover state
@@ -421,14 +481,17 @@ export default function TaxonomyView({
   // just which already-built tiles paint dimmed/highlighted below.
   const mosaic = useMemo(() => {
     if (!layout) return { islands: [], tiles: [] };
-    return buildMosaic(layout.arcs, basePeople, anchorOf, rings, isCountryWheel, uniTotals, true, weightOf);
-  }, [layout, basePeople, anchorOf, rings, isCountryWheel, uniTotals, weightOf]);
+    return buildMosaic(layout.arcs, basePeople, anchorOf, rings, isCountryWheel, uniTotals, true, weightOf, palette);
+  }, [layout, basePeople, anchorOf, rings, isCountryWheel, uniTotals, weightOf, palette]);
 
   // A short reading of the place on show, bottom right. It follows a country or
   // university being hovered, and otherwise the current scope.
   const captionKey =
     hoveredId?.startsWith("uni::") ? hoveredId.slice(5) : hoveredId?.startsWith("country:") ? hoveredId : state.scope;
-  const caption = PROFILE_CAPTIONS[captionKey] ?? PROFILE_CAPTIONS[state.scope] ?? null;
+  const caption = field ? null : (PROFILE_CAPTIONS[captionKey] ?? PROFILE_CAPTIONS[state.scope] ?? null);
+  // Those of the field whose papers have no topics, in this place: they are not on the wheel.
+  const unplaced =
+    fieldData?.unplaced.filter((p) => state.scope === NORDICS_SCOPE || p.university === state.scope || uniCountry.get(p.university) === wheelCountry).length ?? 0;
 
   // When the period or the level changes the sectors and blocks glide to their new sizes.
   const wheelRef = useRef<SVGGElement>(null);
@@ -491,7 +554,7 @@ export default function TaxonomyView({
     if (!highlightedId) return false;
     if (ownerId === highlightedId) return true;
     return highlightedId.startsWith("country:") && ownerId.startsWith("uni::") &&
-      `country:${TAX_UNI_COUNTRY.get(ownerId.slice(5))}` === highlightedId;
+      `country:${uniCountry.get(ownerId.slice(5))}` === highlightedId;
   };
   const hotIslands = useMemo(
     () => (state.pinnedPersonId ? [] : mosaic.islands.filter((isl) => ownerMatches(isl.ownerId))),
@@ -625,18 +688,21 @@ export default function TaxonomyView({
   }, [pinnedIsland]);
 
   // The pinned researcher's papers, which fill the raised face.
-  const [pinnedPapers, setPinnedPapers] = useState<{ id: string; papers: PersonPaper[] } | null>(null);
+  const [pinnedPapers, setPinnedPapers] = useState<{ id: string; papers: SquarePaper[] } | null>(null);
   useEffect(() => {
     const id = state.pinnedPersonId;
     if (!id) return;
     let current = true;
-    fetchPersonPapers(id)
+    const squares = axes
+      ? fetchFieldPapers(axes.id, id).then((papers) => fieldSquares(papers, axes.subfields.map((s) => s.colour)))
+      : fetchPersonPapers(id).then(quantumSquares);
+    squares
       .then((papers) => current && setPinnedPapers({ id, papers }))
       .catch(() => current && setPinnedPapers(null));
     return () => {
       current = false;
     };
-  }, [state.pinnedPersonId]);
+  }, [state.pinnedPersonId, axes]);
 
   function clearHover() {
     setHoveredId(null);
@@ -997,6 +1063,32 @@ export default function TaxonomyView({
         </p>
       )}
 
+      {axes && layout && scopedPeople.length > 0 && (
+        <div className="tax-caption tax-field-key" data-hidden={!!state.pinnedPersonId} aria-hidden={!!state.pinnedPersonId}>
+          <p>
+            {fmtInt(scopedPeople.length)} researcher{scopedPeople.length === 1 ? "" : "s"}, each placed once by the OpenAlex topics of all their{" "}
+            {axes.name} papers.{unplaced > 0 && ` ${fmtInt(unplaced)} without topics not shown.`} Blocks are sized by papers
+            {niche ? " in the picked subfield" : " and coloured by subfield"}:
+          </p>
+          <ul>
+            {axes.subfields
+              .filter((s) => !niche || s.id === niche)
+              .map((s) => (
+                <li key={s.id}>
+                  <i style={{ background: palette?.fills[s.id] }} />
+                  {s.name}
+                </li>
+              ))}
+            {!niche && (
+              <li>
+                <i style={{ background: LEFTOVER_FILL }} />
+                In no subfield
+              </li>
+            )}
+          </ul>
+        </div>
+      )}
+
       {layout && overviewNodes.length > 0 && (
         <DisciplineCallouts
           key={overviewRun}
@@ -1033,7 +1125,17 @@ export default function TaxonomyView({
 
       {error && (
         <div className="tax-status glass-panel">
-          <div className="tax-status-message error">Failed to load taxonomy: {error}</div>
+          <div className="tax-status-message error">
+            {axes ? `Disciplines of ${axes.name} are not available: ${error}` : `Failed to load taxonomy: ${error}`}
+          </div>
+        </div>
+      )}
+
+      {axes && layout && scopedPeople.length === 0 && (
+        <div className="tax-status glass-panel" role="status">
+          <div className="tax-status-message">
+            No researchers of {axes.subfields.find((s) => s.id === niche)?.name ?? axes.name} at {labelForScope(state.scope)} in this period.
+          </div>
         </div>
       )}
 
@@ -1043,6 +1145,7 @@ export default function TaxonomyView({
             key={pinnedPerson.id}
             person={pinnedPerson}
             researchProfile={<ResearchProfile person={pinnedPerson} />}
+            field={axes}
             placement={personPlacement}
             onMeasure={measurePersonCard}
             maxHeight={Math.max(120, size.height - 200)}
@@ -1058,6 +1161,7 @@ export default function TaxonomyView({
           hoverScreen && (
             <Tooltip
               person={displayedPerson}
+              field={axes}
               x={hoverScreen.x}
               y={hoverScreen.y}
               pinned={false}
@@ -1074,8 +1178,9 @@ export default function TaxonomyView({
           arcDepth={displayedUni.arcDepth}
           people={displayedUni.people}
           totalPeople={displayedUni.totalPeople}
-          papers={displayedUni.quantum_papers}
+          papers={field ? displayedUni.totalPapers : displayedUni.quantum_papers}
           totalPapers={displayedUni.totalPapers}
+          allAreas={field != null}
           x={hoverScreen.x}
           y={hoverScreen.y}
         />

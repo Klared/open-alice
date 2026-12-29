@@ -17,11 +17,12 @@ const VIEWS: { key: MapMode; label: string; icon: string }[] = [
   { key: "list", label: "List", icon: "ph-list" },
 ];
 
-// The other fields have no disciplines, and four subfields make a square instead of a triangle.
-const FIELD_VIEWS = VIEWS.filter((v) => v.key !== "taxonomy").map((v) => (v.key === "domains" ? { ...v, icon: "ph-diamond" } : v));
+// Four subfields make a square instead of a triangle.
+const FIELD_VIEWS = VIEWS.map((v) => (v.key === "domains" ? { ...v, icon: "ph-diamond" } : v));
 
-function viewAllowed(key: MapMode, scope: string): boolean {
-  return key === "taxonomy" ? taxScopeAllowed(scope) : true;
+/** Quantum's wheel covers fewer places than its other views; the other fields have one for every place. */
+function viewAllowed(key: MapMode, scope: string, quantum: boolean): boolean {
+  return key === "taxonomy" && quantum ? taxScopeAllowed(scope) : true;
 }
 
 interface PopoutProps {
@@ -94,8 +95,8 @@ export default function Rail({ people, fieldCountries }: RailProps) {
   // The cog only ever holds what applies to the current view.
   const scatter = isScatterMode(state.mapMode);
   const groupingOffered = state.mapMode === "domains" && !isGeoScope(state.scope);
-  // Its options (patent holders, primary domain, discipline names) are all about Quantum data.
-  const hasConfig = quantum && (scatter || state.mapMode === "taxonomy");
+  // Patent holders and the primary domain are only known for Quantum.
+  const hasConfig = state.mapMode === "taxonomy" || (quantum && scatter);
 
   const active = views.find((v) => v.key === state.mapMode);
 
@@ -121,7 +122,7 @@ export default function Rail({ people, fieldCountries }: RailProps) {
           <Popout id="rail-views" anchorRef={viewBtnRef} placement="below" className="view-menu glass-panel">
             <div role="menu" aria-label="Views">
               {views.map((v) => {
-                const allowed = viewAllowed(v.key, state.scope);
+                const allowed = viewAllowed(v.key, state.scope, quantum);
                 const current = v.key === state.mapMode;
                 return (
                   <button

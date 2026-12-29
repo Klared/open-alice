@@ -92,11 +92,11 @@ test("unknown values sort last in both directions", () => {
   assert.equal(names("name", "desc"), "CBA");
 });
 
-test("a field never lands in Disciplines, nor on a map of one university", () => {
-  assert.equal(fieldViewFor("taxonomy", true), "geo");
-  assert.equal(fieldViewFor("taxonomy", false), "domains");
-  assert.equal(fieldViewFor("geo", false), "domains");
-  for (const view of ["list", "cartesian", "domains"] as const) assert.equal(fieldViewFor(view, false), view);
+test("a field never lands on a map of one university: that opens in Disciplines, as in Quantum", () => {
+  assert.equal(fieldViewFor("geo", true), "geo");
+  assert.equal(fieldViewFor("geo", false), "taxonomy");
+  assert.equal(fieldViewFor("taxonomy", true), "taxonomy");
+  for (const view of ["list", "cartesian", "domains", "taxonomy"] as const) assert.equal(fieldViewFor(view, false), view);
 });
 
 test("papers in no subfield are kept, and one in several is found in each", () => {

@@ -1,3 +1,5 @@
+import type { TaxLevel, TaxNode } from "./index";
+
 // Named researchers of Photonics and Nanofabrication, written by
 // open-alice-data/pipeline/export_field_people.py to
 // public/data/fields/<field>/. The files hold names, so they are git-ignored
@@ -71,6 +73,28 @@ export interface FieldPeopleFile {
   /** How many people have each optional value. */
   coverage: Record<string, number>;
   people: FieldPerson[];
+}
+
+/** Where a researcher is in the tree of OpenAlex fields, subfields and topics. Not derived from the subfields of the field, nor they from it. */
+export interface FieldTaxRecord {
+  /** Field, subfield and topic; shorter when a branch had too few people, [] when their papers have no topics. */
+  tax_path: string[];
+  tax_levels: { name: string; level: TaxLevel; share: number }[];
+  /** Their papers with at least one topic. */
+  tax_evidence: number;
+  /** Their papers that are in at least one subfield of the field. */
+  in_subfields: Record<WindowKey, number>;
+}
+
+/** taxonomy.json, made in the same run as people.json. */
+export interface FieldTaxonomyFile {
+  schema_version: 1;
+  field: "photonics" | "nanofabrication";
+  works_sha256: string;
+  coverage: { papers: number; papers_without_topics: number } & Record<string, unknown>;
+  taxonomy: TaxNode;
+  /** By canonical ID: exactly the people of people.json. */
+  people: Record<string, FieldTaxRecord>;
 }
 
 /** person_papers/NN.json, NN = OpenAlex author number mod 64: person ID -> rows sorted by year, then work. */

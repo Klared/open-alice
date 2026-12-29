@@ -849,6 +849,32 @@
 }
 
 /* It steps aside while a researcher is in focus. */
+/* Wide and low, to stay under the panel at its full height. */
+.tax-field-key {
+  width: min(640px, calc(100vw - 480px));
+}
+
+.tax-field-key p {
+  margin: 0 0 4px;
+}
+
+.tax-field-key ul {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tax-field-key i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 5px;
+}
+
 .tax-caption[data-hidden="true"] {
   opacity: 0;
 }

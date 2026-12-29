@@ -52,10 +52,9 @@ export function fieldCutoff(window: TimeWindow, currentYear: number): number {
   return window === "all" ? 0 : timeWindowCutoff(window, currentYear);
 }
 
-/** Which view a field other than Quantum shows: it has no data for Disciplines, and its map stops at countries. */
+/** Which view a field other than Quantum shows: its map stops at countries, so a university opens in Disciplines, as in Quantum. */
 export function fieldViewFor(mode: MapMode, broadScope: boolean): MapMode {
-  if (mode !== "taxonomy" && mode !== "geo") return mode;
-  return broadScope ? "geo" : "domains";
+  return mode === "geo" && !broadScope ? "taxonomy" : mode;
 }
 
 const yearlySum = (p: Person, key: "papers" | "citations", cutoff: number) =>

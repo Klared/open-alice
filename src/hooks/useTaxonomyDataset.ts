@@ -13,14 +13,16 @@ const TAXONOMY_URL = "data/people_taxonomy.json";
  * Loads the taxonomy dataset (people_taxonomy.json, ~21MB) lazily — this
  * hook is only ever called from TaxonomyView, which only mounts once the
  * user actually reaches the Disciplines view, so the fetch never happens at
- * app boot. Mirrors useDataset.ts's loading/error shape.
+ * app boot. Mirrors useDataset.ts's loading/error shape. Only for Quantum:
+ * the other fields have useFieldTaxonomy.
  */
-export function useTaxonomyDataset(): UseTaxonomyDatasetResult {
+export function useTaxonomyDataset(enabled: boolean): UseTaxonomyDatasetResult {
   const [data, setData] = useState<TaxonomyDataset | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
 
     async function boot() {
@@ -42,7 +44,7 @@ export function useTaxonomyDataset(): UseTaxonomyDatasetResult {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [enabled]);
 
   return { data, loading, error };
 }
