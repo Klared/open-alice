@@ -975,3 +975,93 @@
     transition: none;
   }
 }
+
+/* ---- co-authorship roads ---- */
+.geo-roads {
+  pointer-events: none;
+}
+.geo-roads path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* transparency on the groups, not the paths: overlapping ends where stretches meet would show as darker blobs */
+.geo-roads-base {
+  opacity: 0.55;
+  transition: opacity 220ms ease;
+}
+.geo-roads-base path {
+  transition: stroke 220ms ease;
+}
+.geo-roads[data-active] .geo-roads-base {
+  opacity: 0.18;
+}
+.geo-roads-lanes {
+  opacity: 0.9;
+  animation: geo-road-in 260ms ease both;
+}
+.geo-road-count {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-anchor: middle;
+  fill: #2f2f2b;
+  paint-order: stroke;
+  stroke: #fbfbf9;
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  animation: geo-road-in 260ms ease both;
+}
+@keyframes geo-road-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Roads would scale with the zoom and look oversized, so they sit the zoom out: the leaving scene's
+   roads are gone before the camera moves much, and the arriving scene's roads fade in as it lands (finishing within the zoom, before the classes go). */
+.geo-svg[data-dir] .geo-scene-out .geo-roads {
+  animation: geo-fade-out calc(var(--geo-ms, 1200ms) * 0.12) ease both;
+}
+.geo-svg[data-dir] .geo-scene-in .geo-roads {
+  animation: geo-fade-in calc(var(--geo-ms, 1200ms) * 0.22) ease calc(var(--geo-ms, 1200ms) * 0.78) both;
+}
+
+/* Overview: a dot on every university. Only the dots take the pointer: the land below stays clickable. */
+.geo-road-stop {
+  outline: none;
+  cursor: pointer;
+}
+.geo-road-stop .hit {
+  fill: transparent;
+  pointer-events: all;
+}
+.geo-road-stop .dot {
+  fill: #5f5f58;
+  stroke: var(--paper);
+  stroke-width: 1;
+}
+.geo-road-stop[data-active] .dot {
+  fill: var(--ink);
+}
+.geo-road-stop:focus-visible .dot {
+  stroke: var(--ink);
+  stroke-width: 2.5;
+}
+.geo-road-card {
+  left: 44px;
+  top: 104px;
+  width: min(280px, calc(100vw - 88px));
+}
+.geo-scene-out .geo-road-stop .hit {
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .geo-roads-base,
+  .geo-roads-base path {
+    transition: none;
+  }
+  .geo-roads-lanes,
+  .geo-road-count {
+    animation: none;
+  }
+}

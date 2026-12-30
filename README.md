@@ -61,6 +61,15 @@ Open the local URL printed by Vite, normally [http://localhost:5173](http://loca
 
 Run `npm test` for the data contract tests and `npm run lint` for the source checks.
 
+## Collaboration roads
+
+On the maps of Quantum, roads join universities whose researchers share papers. They end at the coordinates in
+`src/lib/uniGeo.ts`; the way between is a drawing, not real roads. `public/data/coauthor_links.json` holds the counts and no
+names: distinct papers per pair of universities and year, with researchers placed at their present university. Rebuild it with
+`python3 scripts/build_coauthor_links.py` whenever `people_viz.json` or `person_papers/` changes; `npm test` fails if they
+disagree. Under a subfield the figures are the papers' shares in it, summed and rounded. Five pairs of universities have the
+same coordinate and so no road. Institutions outside the Nordics and Baltics are not counted.
+
 ## Fields and subfields
 
 The name at the bottom left is the broad field (Quantum, Photonics or Nanofabrication). A subfield is picked in the colour

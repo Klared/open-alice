@@ -6,6 +6,9 @@ import { pie as d3Pie, arc as d3Arc } from "d3-shape";
 import { useAppState } from "../../state/AppState";
 import CountryLogos from "./CountryLogos";
 import UniversityHeatmap from "./UniversityHeatmap";
+import CoauthorRoads from "./CoauthorRoads";
+import UniversityRoads from "./UniversityRoads";
+import { loadCoauthorLinks, samePointPairs, windowedPairs, type CoauthorLinks, type RoadNode } from "../../lib/coauthorRoads";
 import { heatReference, overviewShift, projectInstitutions } from "./universityHeat";
 import { StudyHoverCard } from "./StudyHoverCard";
 import { studyInstitutionName } from "../../lib/studyInstitutionName";
@@ -187,6 +190,9 @@ function nicheNote({ niches, niche }: FieldTotals): string | undefined {
   const found = `Provisional. The rule found ${test.both} of ${test.tagged} test papers of this subfield`;
   return test.both * 2 < test.tagged ? `${found}, so the count is likely too low.` : `${found}.`;
 }
+
+const ROADS_NOTE = "Roads join universities that share papers, wider for more. Point at a dot for its counts.";
+const NO_ROADS_NOTE = "No collaboration roads: this field has no counts of papers shared between universities yet.";
 
 interface HoverCard {
   x: number;
@@ -772,6 +778,37 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
     [countryScope, uniAggs, uniCountry],
   );
 
+  // ---- co-authorship roads -------------------------------------------------------------------------
+  const [coauthorLinks, setCoauthorLinks] = useState<CoauthorLinks | null>(null);
+  useEffect(() => {
+    let alive = true;
+    loadCoauthorLinks().then((l) => alive && setCoauthorLinks(l));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  // Every road ends at a university's own coordinate, on the overview as in a country. One without a
+  // coordinate gets no road.
+  const roadNodes = useMemo<RoadNode[]>(() => {
+    if (!coauthorLinks || totals) return [];
+    const countries = universityCountryMap(allPeople);
+    const names = new Set(coauthorLinks.universities.flatMap(([a, b]) => [a, b]));
+    return [...names].flatMap((id) => {
+      const cc = countries.get(id);
+      const point = UNI_GEO[id] && projection(UNI_GEO[id]);
+      if (!cc || !point || (countryScope && cc !== countryScope)) return [];
+      return [{ id, x: point[0] + (countryScope ? 0 : overviewShift(cc)), y: point[1], r: countryScope ? 3.5 : 2.8 }];
+    });
+  }, [coauthorLinks, totals, allPeople, projection, countryScope]);
+  const roadRows = useMemo(() => {
+    const ids = new Set(roadNodes.map((n) => n.id));
+    return (coauthorLinks?.universities ?? []).filter(([a, b]) => ids.has(a) && ids.has(b));
+  }, [coauthorLinks, roadNodes]);
+  const allRoadPairs = useMemo(() => windowedPairs(roadRows, "all"), [roadRows]);
+  const roadPairs = useMemo(() => windowedPairs(roadRows, state.timeWindow), [roadRows, state.timeWindow]);
+  const roadActive = useMemo(() => new Set(countryScope && hoverTitle ? [hoverTitle] : []), [countryScope, hoverTitle]);
+  const unroaded = countryScope ? samePointPairs(roadNodes, roadPairs).filter((p) => roadActive.has(p.a) || roadActive.has(p.b)) : [];
+
   // Whichever count reads as the map's own headline number right now — when
   // Geo is sized by citations, the aid panel/hover card switch to citations
   // too (both the head total and the per-domain breakdown below) so the
@@ -820,14 +857,29 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
             : <path className="geo-outline" data-cc={countryScope} d={outlinePaths[countryScope]} />}
         </g>
 
+        {countryScope && roadNodes.length > 0 && (
+          <CoauthorRoads nodes={roadNodes} allPairs={allRoadPairs} pairs={roadPairs} activeIds={roadActive} domain={state.subfield} maxWidth={12} />
+        )}
+
         {!countryScope ? (
-          <UniversityHeatmap
-            nodes={heatNodes}
-            reference={reference}
-            order={DOMAIN_ORDER}
-            colour={totals ? totals.colour : state.subfield ? DOMAIN_COLORS_VIVID[state.subfield] : undefined}
-            unit={totals ? `${totals.label} ${geoSizeMetric}` : state.subfield ? `${DOMAIN_LABELS[state.subfield]} ${geoSizeMetric}` : geoSizeMetric}
-          />
+          <>
+            <UniversityHeatmap
+              nodes={heatNodes}
+              reference={reference}
+              order={DOMAIN_ORDER}
+              colour={totals ? totals.colour : state.subfield ? DOMAIN_COLORS_VIVID[state.subfield] : undefined}
+              unit={totals ? `${totals.label} ${geoSizeMetric}` : state.subfield ? `${DOMAIN_LABELS[state.subfield]} ${geoSizeMetric}` : geoSizeMetric}
+            />
+            {roadNodes.length > 0 && (
+              <UniversityRoads
+                nodes={roadNodes}
+                allPairs={allRoadPairs}
+                pairs={roadPairs}
+                domain={state.subfield}
+                onChoose={(name) => dispatch({ type: "SET_SCOPE", scope: "country:" + uniCountry.get(name) })}
+              />
+            )}
+          </>
         ) : countryComposition ? (
           <CountryLogos
             composition={countryComposition}
@@ -972,7 +1024,7 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
               selected={totals.niche}
               onSelect={(niche) => dispatch({ type: "SET_NICHE", niche })}
               colour={totals.colour}
-              note={nicheNote(totals)}
+              note={[nicheNote(totals), countryScope ? null : NO_ROADS_NOTE].filter(Boolean).join(" ") || undefined}
             />
           ) : (
             <DomainLine
@@ -983,6 +1035,7 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
               metric={geoSizeMetric}
               selected={state.subfield}
               onSelect={(subfield) => dispatch({ type: "SET_SUBFIELD", subfield })}
+              note={countryScope || !roadNodes.length ? undefined : ROADS_NOTE}
             />
           )}
         </PanelHeaderSlot>
@@ -1015,6 +1068,15 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
                   {DOMAIN_LABELS[k]}
                 </span>
                 <b>{Math.round((100 * hover.agg.slices[k]) / total)}%</b>
+              </div>
+            );
+          })}
+          {unroaded.map((p) => {
+            const partner = p.a === hover.title ? p.b : p.a;
+            return (
+              <div className="row" key={partner}>
+                <span>Shared with {studyInstitutionName(partner)}, at the same map point</span>
+                <b>{fmtInt(state.subfield ? Math.round(p.domains[state.subfield]) : p.papers)}</b>
               </div>
             );
           })}
