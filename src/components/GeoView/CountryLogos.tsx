@@ -3,8 +3,25 @@ import type { GeoProjection } from "d3-geo";
 import { UNI_GEO } from "../../lib/uniGeo";
 import type { GeoAggregate } from "../../lib/geoAggregate";
 import type { CountryComposition } from "./countryComposition";
+import type { Rect } from "../../lib/cardPlacement";
 
 type Item = { name: string; agg: GeoAggregate };
+
+/** The box each logo takes on the map, its caption included. */
+export function logoBoxes({ marks, artworkBounds, columnLeft, captions }: CountryComposition, { s, tx, ty }: { s: number; tx: number; ty: number }, names: string[]): Rect[] {
+  return names.filter((name) => marks[name]).map((name) => {
+    const mark = marks[name];
+    const left = tx + s * columnLeft[mark.side];
+    const y = ty + s * mark.y;
+    const caption = captions?.[name];
+    return {
+      left,
+      right: left + Math.max(s * artworkBounds[mark.file].visibleWidth, caption ? caption.length * 6.5 : 0),
+      top: y - (s * mark.h) / 2,
+      bottom: y + (s * mark.h) / 2 + (caption ? 17 * s + 4 : 0),
+    };
+  });
+}
 
 /** Drawn inside the country scene: a grey dot on each campus, a thin leader line to
  * the institution's logo, and the logo itself, placed as in the country's composition. */

@@ -4,7 +4,7 @@ import { scaleSqrt, scalePow } from "d3-scale";
 import { mean, sum } from "d3-array";
 import { pie as d3Pie, arc as d3Arc } from "d3-shape";
 import { useAppState } from "../../state/AppState";
-import CountryLogos from "./CountryLogos";
+import CountryLogos, { logoBoxes } from "./CountryLogos";
 import UniversityHeatmap from "./UniversityHeatmap";
 import CoauthorRoads from "./CoauthorRoads";
 import UniversityRoads from "./UniversityRoads";
@@ -27,7 +27,6 @@ import { fmtInt } from "../../lib/format";
 import { AnimatedNumber } from "../AnimatedNumber";
 import { useScopeHover } from "../../state/scopeHoverContext";
 import { PanelHeaderSlot } from "../ScopePanel/PanelSlot";
-import { scopePanelRef, setPanelObscured } from "../ScopePanel/panelBridge";
 import { panelReserve } from "../ScopePanel/layout";
 import "./GeoView.css";
 
@@ -815,7 +814,17 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
   const allRoadPairs = useMemo(() => windowedPairs(roadRows, "all"), [roadRows]);
   const roadPairs = useMemo(() => windowedPairs(roadRows, state.timeWindow), [roadRows, state.timeWindow]);
   const roadActive = useMemo(() => new Set(countryScope && hoverTitle ? [hoverTitle] : []), [countryScope, hoverTitle]);
-  const unroaded = countryScope ? samePointPairs(roadNodes, roadPairs).filter((p) => roadActive.has(p.a) || roadActive.has(p.b)) : [];
+  // Every pair of the hovered university, for its card: the map leaves out the counts it has no room for, and
+  // has no road between universities at the same point.
+  const sharedPapers = (p: (typeof roadPairs)[number]) => Math.round(state.subfield ? p.domains[state.subfield] : p.papers);
+  const shared = roadPairs
+    .filter((p) => (roadActive.has(p.a) || roadActive.has(p.b)) && sharedPapers(p) > 0)
+    .sort((p, q) => sharedPapers(q) - sharedPapers(p));
+  const unroaded = new Set(samePointPairs(roadNodes, shared));
+  const roadBlocks = useMemo(() => {
+    const composition = compositionFor(countryScope);
+    return composition ? logoBoxes(composition, compositionFit(composition, VIEW_W, VIEW_H), countryUniAgg.map((u) => u.name)) : undefined;
+  }, [countryScope, countryUniAgg]);
 
   // Whichever count reads as the map's own headline number right now — when
   // Geo is sized by citations, the aid panel/hover card switch to citations
@@ -866,7 +875,7 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
         </g>
 
         {countryScope && roadNodes.length > 0 && (
-          <CoauthorRoads nodes={roadNodes} allPairs={allRoadPairs} pairs={roadPairs} activeIds={roadActive} domain={state.subfield} maxWidth={12} />
+          <CoauthorRoads nodes={roadNodes} allPairs={allRoadPairs} pairs={roadPairs} activeIds={roadActive} domain={state.subfield} maxWidth={12} blocked={roadBlocks} />
         )}
 
         {!countryScope ? (
@@ -1055,8 +1064,6 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
             key={hover.title}
             anchor={hover.anchor}
             preferred={hover.preferred ?? "right"}
-            panelRef={scopePanelRef}
-            onOverlap={setPanelObscured}
           >
             <div className="title">{hover.anchor ? studyInstitutionName(hover.title) : hover.title}</div>
           <div className="row">
@@ -1079,15 +1086,22 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
               </div>
             );
           })}
-          {unroaded.map((p) => {
-            const partner = p.a === hover.title ? p.b : p.a;
-            return (
-              <div className="row" key={partner}>
-                <span>Shared with {studyInstitutionName(partner)}, at the same map point</span>
-                <b>{fmtInt(state.subfield ? Math.round(p.domains[state.subfield]) : p.papers)}</b>
+          {shared.length > 0 && (
+            <div className="geo-shared">
+              <div className="row geo-shared-head">
+                <span>{state.subfield ? `Shared papers, ${DOMAIN_LABELS[state.subfield].toLowerCase()} part` : "Shared papers"}, within {COUNTRY_LABELS[countryScope]}</span>
               </div>
-            );
-          })}
+              {shared.map((p) => {
+                const partner = p.a === hover.title ? p.b : p.a;
+                return (
+                  <div className="row" key={partner}>
+                    <span>{studyInstitutionName(partner)}{unroaded.has(p) && ", same map point"}</span>
+                    <b>{fmtInt(sharedPapers(p))}</b>
+                  </div>
+                );
+              })}
+            </div>
+          )}
           <div className="geo-caveat">
             {sizeByPeople
               ? totals

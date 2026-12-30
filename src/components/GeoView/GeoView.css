@@ -827,6 +827,17 @@
     transform: none;
   }
 }
+.study-hover-card[data-side="none"] .study-card-arrow {
+  display: none;
+}
+.geo-shared {
+  margin-top: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line-soft);
+}
+.geo-hover-card .geo-shared-head span {
+  color: var(--ink-faint);
+}
 .geo-aid-panel[data-obscured="true"] {
   filter: blur(3px);
 }
@@ -1059,11 +1070,6 @@
 .geo-road-stop:focus-visible .dot {
   stroke: var(--ink);
   stroke-width: 2.5;
-}
-.geo-road-card {
-  left: 44px;
-  top: 104px;
-  width: min(280px, calc(100vw - 88px));
 }
 @media (prefers-reduced-motion: reduce) {
   .geo-roads-base,

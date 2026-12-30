@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import CoauthorRoads from "./CoauthorRoads";
+import { StudyHoverCard } from "./StudyHoverCard";
 import type { PairFlow, RoadNode } from "../../lib/coauthorRoads";
 import type { DomainShares } from "../../types";
 import { DOMAIN_LABELS } from "../../lib/geoAggregate";
@@ -9,8 +10,8 @@ import { studyInstitutionName } from "../../lib/studyInstitutionName";
 
 const NOTHING: ReadonlySet<string> = new Set();
 const SAME_SPOT = 2; // map units: universities closer than this cannot be told apart on the overview
-const LANES = 12;
-const ROWS = 6;
+const LANES = 12; // drawn at once, and listed on the card, which also has the counts the map has no room for
+const CARD_ID = "geo-road-card";
 
 /** Universities that share a spot on the overview share a pointer target; each keeps its own dot and its own lanes. */
 function spotsOf(nodes: RoadNode[]) {
@@ -31,7 +32,8 @@ export default function UniversityRoads({ nodes, allPairs, pairs, domain, onChoo
   domain: keyof DomainShares | null;
   onChoose: (university: string) => void;
 }) {
-  const [focus, setFocus] = useState<string | null>(null);
+  const [focused, setFocused] = useState<{ key: string; dot: SVGGElement } | null>(null);
+  const focus = focused?.key ?? null;
   const spots = useMemo(() => spotsOf(nodes), [nodes]);
   const spot = focus && spots.find((s) => s.members[0].id === focus);
   const activeIds = useMemo(() => (spot ? new Set(spot.members.map((m) => m.id)) : NOTHING), [spot]);
@@ -55,15 +57,16 @@ export default function UniversityRoads({ nodes, allPairs, pairs, domain, onChoo
               tabIndex={0}
               role="button"
               aria-label={`${names}. Show shared papers, or press Enter to open the country`}
-              onMouseEnter={() => setFocus(key)}
-              onMouseLeave={() => setFocus(null)}
-              onFocus={() => setFocus(key)}
-              onBlur={() => setFocus(null)}
+              aria-describedby={focus === key ? CARD_ID : undefined}
+              onMouseEnter={(e) => setFocused({ key, dot: e.currentTarget })}
+              onMouseLeave={() => setFocused(null)}
+              onFocus={(e) => setFocused({ key, dot: e.currentTarget })}
+              onBlur={() => setFocused(null)}
               onClick={() => onChoose(key)}
               onKeyDown={(e) => {
                 if (e.key === "Escape" && focus) {
                   e.stopPropagation();
-                  setFocus(null);
+                  setFocused(null);
                 } else if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
                   onChoose(key);
@@ -79,13 +82,12 @@ export default function UniversityRoads({ nodes, allPairs, pairs, domain, onChoo
         })}
       </g>
       {spot && createPortal(
-        // Docked clear of the map: beside the dot it would cover the very lanes it explains.
-        <div role="tooltip" className="geo-hover-card glass-panel geo-road-card">
+        <StudyHoverCard key={focus} id={CARD_ID} anchor={focused!.dot} preferred="left">
           <div className="title">{spot.members.map((m) => studyInstitutionName(m.id)).join(" · ")}</div>
           <div className="row">
             <span>{domain ? `Shared papers, ${DOMAIN_LABELS[domain].toLowerCase()} part` : "Shared papers"}</span>
           </div>
-          {top.slice(0, ROWS).map((p) => {
+          {top.slice(0, LANES).map((p) => {
             const [own, partner] = activeIds.has(p.a) ? [p.a, p.b] : [p.b, p.a];
             return (
               <div className="row" key={p.a + p.b}>
@@ -96,10 +98,10 @@ export default function UniversityRoads({ nodes, allPairs, pairs, domain, onChoo
           })}
           {top.length === 0 && <div className="row"><span>None in this period</span></div>}
           <div className="geo-caveat">
-            {top.length > ROWS ? `And ${top.length - ROWS} more pairs${top.length > LANES ? `; the ${LANES} largest are drawn` : ""}. ` : ""}
+            {top.length > LANES ? `The ${LANES} largest, which are drawn; ${top.length - LANES} more pairs are not. ` : ""}
             Each paper counts once per pair of universities. Researchers are placed at their present university.
           </div>
-        </div>,
+        </StudyHoverCard>,
         document.body,
       )}
     </>
