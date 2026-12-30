@@ -32,6 +32,8 @@
 
 .research-path .path-shard {
   position: relative;
+  /* The same ink as the place and the period beside it. */
+  color: var(--ink-dim);
 }
 
 .research-path[data-depth="2"] .path-shard {
@@ -78,8 +80,9 @@
 
 .research-menu button {
   width: 100%;
-  font-family: var(--sans);
-  letter-spacing: normal;
+  font-family: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
   text-align: left;
 }
 

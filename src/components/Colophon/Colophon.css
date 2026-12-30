@@ -41,7 +41,11 @@
   bottom: 100%;
   left: 0;
   margin-bottom: 10px;
-  min-width: 200px;
+  /* As wide as its longest name. The maximum leaves room for the names to the
+     left of the menu, so on a phone it stays on the screen. */
+  width: max-content;
+  min-width: 96px;
+  max-width: min(320px, calc(100vw - 200px));
   max-height: 55vh;
   overflow-y: auto;
   border-radius: 10px;
@@ -75,7 +79,8 @@
   border-radius: 6px;
   font-size: 13px;
   font-weight: 400;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .inst-opt:hover {
