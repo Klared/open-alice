@@ -65,34 +65,8 @@ export const papersSince = (p: Person, cutoff: number) => (cutoff ? yearlySum(p,
 /** Citations of the papers published from `cutoff` on. */
 export const citationsSince = (p: Person, cutoff: number) => yearlySum(p, "citations", cutoff);
 
-export type FieldSortKey = "name" | "university" | "papers" | "citations" | "h_index" | "last_year";
-
-function sortValue(p: Person, key: FieldSortKey, cutoff: number): string | number | null {
-  switch (key) {
-    case "name":
-      return p.name;
-    case "university":
-      return p.university;
-    case "papers":
-      return papersSince(p, cutoff);
-    case "citations":
-      return citationsSince(p, cutoff);
-    case "h_index":
-      return p.quantum_h_index;
-    case "last_year":
-      return p.last_year;
-  }
-}
-
-/** Sorts the list of a field. What is not known comes last in both directions, and equals are ordered by name. */
-export function sortFieldPeople(people: Person[], key: FieldSortKey, dir: "asc" | "desc", cutoff: number): Person[] {
-  const sign = dir === "asc" ? 1 : -1;
-  return people
-    .map((p) => ({ p, v: sortValue(p, key, cutoff) }))
-    .sort((a, b) => {
-      if (a.v === null || b.v === null) return Number(a.v === null) - Number(b.v === null) || a.p.name.localeCompare(b.p.name);
-      const order = typeof a.v === "number" && typeof b.v === "number" ? a.v - b.v : String(a.v).localeCompare(String(b.v));
-      return sign * order || a.p.name.localeCompare(b.p.name);
-    })
-    .map(({ p }) => p);
+/** First and last year of a researcher's papers of the field, wherever they were written; null when no year is known. */
+export function yearsOf(p: Person): [number | null, number | null] {
+  const years = Object.keys(p.yearly ?? {}).map(Number).filter((y) => y > 0);
+  return years.length ? [Math.min(...years), Math.max(...years)] : [null, null];
 }

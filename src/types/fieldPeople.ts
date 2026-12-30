@@ -110,6 +110,9 @@ export type FieldPaperRow = [
   doi: string,
   /** False when only a title was available, so the paper was never assigned. */
   hasAbstract: boolean,
+  /** Position on the field's UMAP, per mille; -1 when it has none, absent in files built before it. */
+  ux?: number,
+  uy?: number,
 ];
 export type FieldPaperShard = Record<string, FieldPaperRow[]>;
 // collaborations.json has the shape of the Quantum `Collaborations`.

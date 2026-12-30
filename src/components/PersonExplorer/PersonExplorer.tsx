@@ -1,10 +1,13 @@
 import { studyInstitutionName } from "../../lib/studyInstitutionName";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Person } from "../../types";
-import { doiUrl, fetchPersonPapers, hasUmap, openAlexWorkUrl, type PersonPaper } from "../../lib/personPapers";
+import type { FieldAxes } from "../../types/fieldPeople";
+import { doiUrl, fetchPapers, hasUmap, openAlexWorkUrl, type CorpusPaper, type FieldPaper, type PersonPaper } from "../../lib/personPapers";
 import { pickHighlights } from "../../lib/highlights";
 import { topicFrame } from "../../lib/topicLayout";
 import { DOMAIN_COLORS_VIVID } from "../../lib/ternary";
+import { domainTint, NO_SUBFIELD_COLOUR, subfieldTint } from "../../lib/paperTint";
+import { DetailContext } from "../TableView/DetailContext";
 import ExplorerControls from "./ExplorerControls";
 import PaperCard, { CardPresence } from "./PaperCard";
 import { useYearRangeDemo } from "./useYearRangeDemo";
@@ -37,7 +40,25 @@ const DOMAINS = [
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
+/** Which subfields a paper is in. They are independent of each other, so there are no percentages. */
+function SubfieldsOf({ paper, field }: { paper: FieldPaper; field: FieldAxes }) {
+  if (!paper.subfields.length) {
+    return <p className="pe-card-none">{paper.hasAbstract ? "In none of the subfields." : "Only its title is known, so it was not assigned to a subfield."}</p>;
+  }
+  return (
+    <ul className="pe-card-domains">
+      {paper.subfields.map((i) => <li key={i}><i style={{ background: field.subfields[i].colour }} />{field.subfields[i].name}</li>)}
+    </ul>
+  );
+}
+
 export default function PersonExplorer({ person, detail, onClose, embedded = false }: PersonExplorerProps) {
+  const { field } = useContext(DetailContext); // null in Quantum
+  const fieldId = field?.id ?? null;
+  const tintOf = useMemo(() => (field ? subfieldTint(field) : domainTint), [field]);
+  const legend = field
+    ? [...field.subfields.map((s) => [s.colour, s.name]), [NO_SUBFIELD_COLOUR, "No subfield"]]
+    : DOMAINS.map(([k, label]) => [DOMAIN_COLORS_VIVID[k], label]);
   const modalRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (embedded) return;
@@ -63,7 +84,7 @@ export default function PersonExplorer({ person, detail, onClose, embedded = fal
     const timer = window.setTimeout(() => setIntroAllowed(true), reduced ? 0 : ROW_OPENS_MS);
     return () => clearTimeout(timer);
   }, [introAllowed]);
-  const [papers, setPapers] = useState<PersonPaper[] | null>(null);
+  const [papers, setPapers] = useState<CorpusPaper[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<CubeMode>("papers");
   const ghost = true;
@@ -92,13 +113,13 @@ export default function PersonExplorer({ person, detail, onClose, embedded = fal
 
   useEffect(() => {
     let alive = true;
-    fetchPersonPapers(person.id)
+    fetchPapers(fieldId, person.id)
       .then((p) => alive && setPapers(p))
       .catch((e) => alive && setError(String(e.message ?? e)));
     return () => {
       alive = false;
     };
-  }, [person.id]); // remounted per person (key in App), so state starts fresh
+  }, [fieldId, person.id]); // remounted per person (key in App), so state starts fresh
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -177,6 +198,7 @@ export default function PersonExplorer({ person, detail, onClose, embedded = fal
               frame={frame}
               ghost={ghost}
               colourByDomain={colourByDomain}
+              tintOf={tintOf}
               onAnchor={onAnchor}
               onReveal={onReveal}
               onColourSettled={onColourSettled}
@@ -189,6 +211,7 @@ export default function PersonExplorer({ person, detail, onClose, embedded = fal
             <ExplorerControls
               mode={mode}
               onMode={changeMode}
+              colourName={field ? "subfield" : "domain"}
               colourByDomain={colourByDomain}
               onColourByDomain={value => { setColourSettled(false); setColourByDomain(value); }}
             />
@@ -202,9 +225,9 @@ export default function PersonExplorer({ person, detail, onClose, embedded = fal
                 : "Each leaf is a paper. Height shows year; horizontal proximity suggests topic similarity."}</p>
             </div>}
             {colourByDomain && colourSettled && ready && (
-              <div id="pe-domain-legend" className="pe-domain-key" aria-label="Domain colours">
-                <div>{DOMAINS.map(([k, label]) => <span key={k}><i style={{ background: DOMAIN_COLORS_VIVID[k] }} />{label}</span>)}</div>
-                <small>Alice’s interpretation · blended colours show domain shares</small>
+              <div id="pe-domain-legend" className={"pe-domain-key" + (field ? " is-subfields" : "")} aria-label={field ? "Subfield colours" : "Domain colours"}>
+                <div>{legend.map(([colour, label]) => <span key={label}><i style={{ background: colour }} />{label}</span>)}</div>
+                <small>Alice’s interpretation · {field ? "blended colours show a paper in several subfields" : "blended colours show domain shares"}</small>
               </div>
             )}
             </div>
@@ -224,9 +247,11 @@ export default function PersonExplorer({ person, detail, onClose, embedded = fal
                 {mode === "trajectory" && !highlights.some(p => p.wid === sel.wid) && <p className="pe-card-meta">Not selected as this year’s most-cited paper.</p>}
                 <section className="pe-card-interpretation" aria-label="Alice’s interpretation">
                   <div className="pe-card-section-label">Alice’s interpretation</div>
-                  <dl className="pe-card-domains">
-                    {DOMAINS.map(([k, label]) => <div key={k}><dt><i style={{ background: DOMAIN_COLORS_VIVID[k] }} />{label}</dt><dd>{pct(sel[k])}</dd></div>)}
-                  </dl>
+                  {field ? <SubfieldsOf paper={sel as CorpusPaper as FieldPaper} field={field} /> : (
+                    <dl className="pe-card-domains">
+                      {DOMAINS.map(([k, label]) => <div key={k}><dt><i style={{ background: DOMAIN_COLORS_VIVID[k] }} />{label}</dt><dd>{pct((sel as CorpusPaper as PersonPaper)[k])}</dd></div>)}
+                    </dl>
+                  )}
                 </section>
                 <div className="pe-card-links">
                   {sel.doi && (

@@ -273,8 +273,10 @@
 .pe-card-section-label { font:600 10px var(--sans); letter-spacing:.07em; text-transform:uppercase; color:var(--ink-faint); }
 .pe-card-domains { display:flex; flex-wrap:wrap; gap:10px 18px; margin:10px 0 0; }
 .pe-card-domains div { display:flex; flex-direction:column; gap:4px; }
-.pe-card-domains dt { display:flex; align-items:center; gap:5px; font-size:11px; color:var(--ink-dim); }
-.pe-card-domains dt i { width:7px; height:7px; border-radius:2px; }
+.pe-card-domains dt, .pe-card-domains li { display:flex; align-items:center; gap:5px; font-size:11px; color:var(--ink-dim); }
+.pe-card-domains dt i, .pe-card-domains li i { width:7px; height:7px; border-radius:2px; }
+ul.pe-card-domains { padding:0; list-style:none; }
+.pe-card-none { margin:10px 0 0; color:var(--ink-dim); }
 .pe-card-domains dd { margin:0 0 0 12px; font-size:13px; font-variant-numeric:tabular-nums; }
 
 /* The sheet and its pointer unfold together from the selected canvas object. */
@@ -339,4 +341,13 @@
   .pe-modal.embedded .pe-context-help {
     max-width: none;
   }
+}
+
+/* Five long names on a phone: as small as in the List, so the papers stay in view. */
+@media (max-width: 600px) {
+  .pe-metadata .pe-domain-key.is-subfields { padding:7px 9px; font-size:10px; }
+  .pe-domain-key.is-subfields > div { gap:3px 10px; }
+  .pe-domain-key.is-subfields small { margin-top:3px; font-size:9px; text-align:left; }
+  .pe-metadata:has(.is-subfields) { gap:6px; }
+  .pe-metadata:has(.is-subfields) .pe-context-help { font-size:10px; max-width:none; }
 }

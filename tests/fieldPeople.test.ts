@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { NAMED_FIELDS, citationsSince, fieldCutoff, fieldViewFor, papersSince, parseFieldPeople, sortFieldPeople } from "../src/lib/fieldData.ts";
+import { NAMED_FIELDS, citationsSince, fieldCutoff, fieldViewFor, papersSince, parseFieldPeople, yearsOf } from "../src/lib/fieldData.ts";
 import { inSubfield, toPerson } from "../src/lib/fieldPeople.ts";
 import { filterByTimeWindow } from "../src/lib/people.ts";
-import { fieldPapersOf, isPicked } from "../src/lib/personPapers.ts";
+import { fieldPapersOf, hasUmap, type PersonPaper } from "../src/lib/personPapers.ts";
+import { domainTint, NO_SUBFIELD_COLOUR, subfieldTint } from "../src/lib/paperTint.ts";
+import { DOMAIN_COLORS_VIVID } from "../src/lib/ternary.ts";
 import { fieldAxes, parseShardManifest, shardCount, type ShardWindow } from "../src/lib/shards.ts";
 import type { FieldPaperRow, FieldPeopleFile, FieldPerson } from "../src/types/fieldPeople.ts";
 
@@ -83,13 +85,9 @@ test("someone can be in several subfields or in none, and is still one person", 
   assert.equal(anywhere.size, 2);
 });
 
-test("unknown values sort last in both directions", () => {
-  const people = [BO, ANNA, CIA].map((p) => toPerson(p, "all"));
-  const names = (key: "last_year" | "h_index" | "name", dir: "asc" | "desc") => sortFieldPeople(people, key, dir, 0).map((p) => p.name[0]).join("");
-  assert.equal(names("last_year", "asc"), "CAB");
-  assert.equal(names("last_year", "desc"), "ACB");
-  assert.equal(names("h_index", "desc"), "BAC");
-  assert.equal(names("name", "desc"), "CBA");
+test("the years of a profile are those of the papers, and unknown without any", () => {
+  assert.deepEqual(yearsOf(toPerson(ANNA, "all")), [2010, 2024]);
+  assert.deepEqual(yearsOf(toPerson(person(4, "Dan Unreal", [null, null, null, null], { yearly: { "0": { papers: 1, citations: 0 } } }), "all")), [null, null]);
 });
 
 test("a field never lands on a map of one university: that opens in Disciplines, as in Quantum", () => {
@@ -99,15 +97,26 @@ test("a field never lands on a map of one university: that opens in Disciplines,
   for (const view of ["list", "cartesian", "domains", "taxonomy"] as const) assert.equal(fieldViewFor(view, false), view);
 });
 
-test("papers in no subfield are kept, and one in several is found in each", () => {
+test("a paper keeps its position and subfields; what the file lacks is unknown, not zero", () => {
   const rows: FieldPaperRow[] = [
-    [11, 2019, 3, 2, [0, 2], "Invented both", "10.1/x", true],
-    [12, 2021, 0, 1, [], "Invented neither", "", true],
+    [11, 2019, 3, 2, [0, 2], "Invented both", "10.1/x", true, 0, 1000],
+    [12, 2021, 0, 1, [], "Invented neither", "", true, -1, -1],
     [13, 2021, 8, 4, [], "Invented title only", "", false],
   ];
   const papers = fieldPapersOf(rows);
   assert.deepEqual(papers.map((p) => p.wid), [13, 12, 11]);
-  assert.deepEqual([0, 1, 2, "none" as const].map((k) => papers.filter((p) => isPicked(p, k)).length), [1, 0, 1, 2]);
+  assert.deepEqual(papers.map((p) => [p.ux, p.uy]), [[null, null], [null, null], [0, 1]]);
+  assert.deepEqual(papers.map(hasUmap), [false, false, true]);
+
+  const axes = fieldAxes(manifest, "photonics")!;
+  const tint = subfieldTint(axes);
+  assert.deepEqual(tint(papers[2]), [[axes.subfields[0].colour, 0.5], [axes.subfields[2].colour, 0.5]]);
+  assert.deepEqual(tint(papers[0]), [[NO_SUBFIELD_COLOUR, 1]]);
+  assert.deepEqual(domainTint({ ...papers[0], sensing: 0.2, communication: 0.3, computing: 0.5, fwci: null } as PersonPaper), [
+    [DOMAIN_COLORS_VIVID.sensing, 0.2],
+    [DOMAIN_COLORS_VIVID.communication, 0.3],
+    [DOMAIN_COLORS_VIVID.computing, 0.5],
+  ]);
 });
 
 test("the subfields of a view come in the order of the data, and Quantum has none", () => {

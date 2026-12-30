@@ -1,4 +1,4 @@
-import type { PersonPaper } from "./personPapers";
+import type { CorpusPaper, PersonPaper } from "./personPapers";
 
 /** What the trajectory line follows within each year. */
 export type FollowMetric = "citations" | "fwci";
@@ -9,10 +9,10 @@ export type FollowMetric = "citations" | "fwci";
  * citations for field, year and document type). A year whose papers have no FWCI falls back to citations,
  * so the line never breaks. Sorted oldest to newest.
  */
-export function pickHighlights(papers: PersonPaper[], metric: FollowMetric = "citations"): PersonPaper[] {
-  const score = (p: PersonPaper) => (metric === "fwci" ? (p.fwci ?? -1) : p.citations);
-  const rank = (a: PersonPaper, b: PersonPaper) => score(b) - score(a) || b.citations - a.citations || a.wid - b.wid;
-  const best = new Map<number, PersonPaper>();
+export function pickHighlights<P extends CorpusPaper>(papers: P[], metric: FollowMetric = "citations"): P[] {
+  const score = (p: P) => (metric === "fwci" ? ((p as Partial<PersonPaper>).fwci ?? -1) : p.citations);
+  const rank = (a: P, b: P) => score(b) - score(a) || b.citations - a.citations || a.wid - b.wid;
+  const best = new Map<number, P>();
   for (const p of papers) {
     if (p.year <= 0) continue;
     const cur = best.get(p.year);

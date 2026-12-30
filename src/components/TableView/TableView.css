@@ -220,37 +220,11 @@
   color: var(--thinker);
 }
 
-.people-table th.unsorted {
-  cursor: default;
-}
-
-/* What a field other than Quantum says about its subfields, and an empty list. */
-.table-note {
-  font-size: 11.5px;
-  color: var(--ink-faint);
-}
-
+/* An empty list. */
 .people-table tbody .table-none,
 .people-table tbody .table-none:hover {
   background: none;
   cursor: default;
-}
-
-.table-subfields span {
-  display: inline-flex;
-  align-items: center;
-  margin-right: 12px;
-}
-
-/* Long field names and several subfields wrap, so the table keeps to its panel. */
-.field-table > thead th {
-  white-space: normal;
-  vertical-align: bottom;
-}
-
-.field-table .table-subfields {
-  min-width: 250px;
-  white-space: normal;
 }
 
 .table-none td {
@@ -384,6 +358,11 @@
   font-weight: 600;
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+.detail-subfields b span {
+  display: block;
+  color: inherit;
 }
 
 .detail-works-list {

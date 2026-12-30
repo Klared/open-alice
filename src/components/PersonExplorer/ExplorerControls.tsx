@@ -5,16 +5,18 @@ import "./ExplorerControls.css";
 interface ExplorerControlsProps {
   mode: CubeMode;
   onMode: (m: CubeMode) => void;
-  /** Tint the papers by domain (on) or show them in plain grey (off). */
+  /** Tint the papers by domain or subfield (on) or show them in plain grey (off). */
   colourByDomain: boolean;
   onColourByDomain: (on: boolean) => void;
+  /** What the colours stand for in this Shard. */
+  colourName: "domain" | "subfield";
 }
 
 /**
  * The explorer's settings: a preferences button that opens a small panel with two checkboxes, "Colour by
- * domain" and "Show trajectory". It closes on a click elsewhere, on Escape and on resize.
+ * domain" (or subfield) and "Show trajectory". It closes on a click elsewhere, on Escape and on resize.
  */
-export default function ExplorerControls({ mode, onMode, colourByDomain, onColourByDomain }: ExplorerControlsProps) {
+export default function ExplorerControls({ mode, onMode, colourByDomain, onColourByDomain, colourName }: ExplorerControlsProps) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -70,7 +72,7 @@ export default function ExplorerControls({ mode, onMode, colourByDomain, onColou
             checked={colourByDomain}
             onChange={(e) => onColourByDomain(e.target.checked)}
           />
-          Colour by domain
+          Colour by {colourName}
         </label>
         <label className="pe-settings-check">
           <input

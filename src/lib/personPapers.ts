@@ -6,23 +6,29 @@ import type { FieldPaperRow, FieldPaperShard } from "../types/fieldPeople";
 
 export const PERSON_PAPER_SHARDS = 64; // keep in sync with build_person_papers.py
 
-export interface PersonPaper {
+/** What every Shard knows about a paper. */
+export interface CorpusPaper {
   /** OpenAlex work number (W123 -> 123). */
   wid: number;
+  /** 0 when unknown. */
   year: number;
   citations: number;
   /** Total author count on the paper (so coauthors = authors - 1). */
   authors: number;
+  title: string;
+  /** Bare DOI (no https://doi.org/ prefix); empty when OpenAlex has none. */
+  doi: string;
+  /** Position on the UMAP of the embeddings of all papers of the Shard, each 0..1; null for files built without it. */
+  ux: number | null;
+  uy: number | null;
+}
+
+/** A Quantum paper. */
+export interface PersonPaper extends CorpusPaper {
   /** Triangle position: shares summing to 1. */
   sensing: number;
   communication: number;
   computing: number;
-  title: string;
-  /** Bare DOI (no https://doi.org/ prefix); empty when OpenAlex has none. */
-  doi: string;
-  /** Position on the global UMAP of work embeddings, each 0..1; null for shards built without it. */
-  ux: number | null;
-  uy: number | null;
   /** Field-weighted citation impact from OpenAlex; null when unknown (shards built before it, or no value). */
   fwci: number | null;
 }
@@ -85,6 +91,9 @@ export function sharesSince(rows: Row[], fromYear: number): { s: number; cm: num
   return n && sum > 0 ? { s: s / sum, cm: cm / sum, cp: cp / sum } : null;
 }
 
+/** Positions are written per mille, -1 when there is none. */
+const position = (v: number | undefined) => (v != null && v >= 0 ? v / 1000 : null);
+
 export async function fetchPersonPapers(personId: string): Promise<PersonPaper[]> {
   const shard = await loadShard(shardOf(personId));
   return (shard[personId] ?? []).map(([wid, year, citations, authors, s, cm, cp, title, doi, ux, uy, fwci]) => ({
@@ -97,32 +106,35 @@ export async function fetchPersonPapers(personId: string): Promise<PersonPaper[]
     computing: cp / 1000,
     title,
     doi,
-    ux: ux != null && ux >= 0 ? ux / 1000 : null,
-    uy: uy != null && uy >= 0 ? uy / 1000 : null,
+    ux: position(ux),
+    uy: position(uy),
     fwci: fwci != null && fwci >= 0 ? fwci : null,
   }));
 }
 
-/** A paper of a field other than Quantum. It has no shares and no topic position. */
-export interface FieldPaper {
-  wid: number;
-  /** 0 when unknown. */
-  year: number;
-  citations: number;
-  authors: number;
+/** A paper of a field other than Quantum. It is in any number of subfields, and has no shares of them. */
+export interface FieldPaper extends CorpusPaper {
   /** Positions in the field's subfield order; empty when it is in none. */
   subfields: number[];
-  title: string;
-  doi: string;
   /** False when only its title was available, so it was never assigned. */
   hasAbstract: boolean;
 }
 
 /** Newest first; within a year the most cited first. */
 export function fieldPapersOf(rows: FieldPaperRow[]): FieldPaper[] {
-  return rows
-    .map(([wid, year, citations, authors, subfields, title, doi, hasAbstract]) => ({ wid, year, citations, authors, subfields, title, doi, hasAbstract }))
-    .sort((a, b) => b.year - a.year || b.citations - a.citations || a.wid - b.wid);
+  const papers = rows.map(([wid, year, citations, authors, subfields, title, doi, hasAbstract, ux, uy]) => ({
+    wid,
+    year,
+    citations,
+    authors,
+    subfields,
+    title,
+    doi,
+    hasAbstract,
+    ux: position(ux),
+    uy: position(uy),
+  }));
+  return papers.sort((a, b) => b.year - a.year || b.citations - a.citations || a.wid - b.wid);
 }
 
 export async function fetchFieldPapers(field: string, personId: string): Promise<FieldPaper[]> {
@@ -130,12 +142,12 @@ export async function fetchFieldPapers(field: string, personId: string): Promise
   return fieldPapersOf(shard[personId] ?? []);
 }
 
-/** A subfield's position, or "none" for the papers that are in no subfield. */
-export type PaperPick = number | "none";
-export const isPicked = (p: FieldPaper, pick: PaperPick) => (pick === "none" ? p.subfields.length === 0 : p.subfields.includes(pick));
+/** A researcher's papers in the Shard on screen; `field` is null in Quantum. */
+export const fetchPapers = (field: string | null, personId: string): Promise<CorpusPaper[]> =>
+  field ? fetchFieldPapers(field, personId) : fetchPersonPapers(personId);
 
 /** True when the paper has a UMAP position (the Topics view can place it). */
-export const hasUmap = (p: PersonPaper): p is PersonPaper & { ux: number; uy: number } => p.ux != null && p.uy != null;
+export const hasUmap = <P extends CorpusPaper>(p: P): p is P & { ux: number; uy: number } => p.ux != null && p.uy != null;
 
 export const openAlexWorkUrl = (wid: number) => `https://openalex.org/W${wid}`;
 export const doiUrl = (doi: string) => `https://doi.org/${encodeURI(doi)}`;

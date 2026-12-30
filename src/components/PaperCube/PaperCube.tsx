@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { hasUmap, type PersonPaper } from "../../lib/personPapers";
+import { hasUmap, type CorpusPaper, type PersonPaper } from "../../lib/personPapers";
 import { topicPoint, type UmapFrame } from "../../lib/topicLayout";
 export type { UmapFrame } from "../../lib/topicLayout";
 import { cameraDistanceToFit, type CameraFitPoint } from "../../lib/cameraFit";
+import type { Tint, TintOf } from "../../lib/paperTint";
 import { DOMAIN_COLORS, DOMAIN_COLORS_VIVID } from "../../lib/ternary";
 
 export type PaperSizeMetric = "constant" | "citations" | "coauthors";
@@ -17,18 +18,20 @@ export type CubeSpace = "triangle" | "umap";
 
 export interface PaperAnchor { x: number; y: number; radius: number; width: number; height: number }
 export interface BranchSelection {
-  from: PersonPaper;
-  to: PersonPaper;
+  from: CorpusPaper;
+  to: CorpusPaper;
   point: [number, number, number];
 }
 
 interface PaperCubeProps {
   wheelZoom?: boolean;
   colourByDomain: boolean;
+  /** The colours of a paper when `colourByDomain` is on. Has to keep its identity between renders. */
+  tintOf: TintOf;
   onAnchor: (anchor: PaperAnchor | null) => void;
   onReveal: (year: number, done: boolean) => void;
   onColourSettled?: () => void;
-  papers: PersonPaper[]; // already year-filtered by the parent
+  papers: CorpusPaper[]; // already year-filtered by the parent
   yearMin: number;
   yearMax: number;
   sizeBy: PaperSizeMetric;
@@ -43,7 +46,7 @@ interface PaperCubeProps {
   /** Trajectory mode: keep the individual papers visible as faint context. */
   ghost: boolean;
   /** Trajectory mode: the papers the roots grow through (already year-filtered), oldest first. */
-  highlights: PersonPaper[];
+  highlights: CorpusPaper[];
   /** Bump `n` to send the camera to the default view (n=0 applies instantly on mount). */
   view: { n: number };
   demoRotation?: number | null;
@@ -73,6 +76,13 @@ const SERIF = "'EB Garamond', Georgia, 'Times New Roman', serif";
 const cA = new THREE.Color(DOMAIN_COLORS_VIVID.sensing);
 const cB = new THREE.Color(DOMAIN_COLORS_VIVID.communication);
 const cC = new THREE.Color(DOMAIN_COLORS_VIVID.computing);
+
+const tintColour = new THREE.Color();
+/** Mixes the colours of a paper, in linear light. */
+function blend(out: THREE.Color, tint: Tint) {
+  out.setRGB(0, 0, 0);
+  for (const [colour, weight] of tint) out.add(tintColour.set(colour).multiplyScalar(weight));
+}
 
 // Equilateral triangle centred on the origin: Sensing at the far apex (-z), Communication
 // bottom-left, Computing bottom-right. (The app's flat ternary uses a stretched triangle;
@@ -116,13 +126,14 @@ function facesOf(space: CubeSpace): Face[] {
   });
 }
 
-function paperXZ(space: CubeSpace, p: PersonPaper, f: UmapFrame): XZ {
-  return space === "umap" && hasUmap(p) ? topicPoint(p, f) : pointXZ(p);
+function paperXZ(space: CubeSpace, p: CorpusPaper, f: UmapFrame): XZ {
+  // Only Quantum papers have a place in the triangle, and only they are shown in it.
+  return space === "umap" && hasUmap(p) ? topicPoint(p, f) : pointXZ(p as PersonPaper);
 }
 
 /** Where a paper sits: its space position on the floor plane, and its year up the axis (with a small
  * deterministic jitter so same-year papers do not stack in one column). */
-function paperPoint(space: CubeSpace, p: PersonPaper, f: UmapFrame, yearMin: number, yearMax: number): [number, number, number] {
+function paperPoint(space: CubeSpace, p: CorpusPaper, f: UmapFrame, yearMin: number, yearMax: number): [number, number, number] {
   const [x, z] = paperXZ(space, p, f);
   const span = Math.max(1, yearMax - yearMin);
   const jitter = space === "umap" && p.year === f.firstYear ? 0 : ((p.wid % 997) / 997 - 0.5) * (HEIGHT / span) * 0.6;
@@ -228,7 +239,7 @@ function toonRamp(): THREE.DataTexture {
   return tex;
 }
 
-function sizeValue(p: PersonPaper, metric: PaperSizeMetric): number {
+function sizeValue(p: CorpusPaper, metric: PaperSizeMetric): number {
   if (metric === "citations") return Math.log1p(p.citations);
   if (metric === "coauthors") return Math.log1p(Math.max(0, p.authors - 1));
   return 1;
@@ -790,6 +801,7 @@ export default function PaperCube({
   highlights,
   view,
   colourByDomain,
+  tintOf,
   onAnchor,
   onReveal,
   onColourSettled,
@@ -818,9 +830,9 @@ export default function PaperCube({
   useEffect(() => { selectedRef.current = selectedWid; anchorRef.current = onAnchor; revealRef.current = onReveal; }, [selectedWid, onAnchor, onReveal]);
   const hostRef = useRef<HTMLDivElement>(null);
   const s3 = useRef<Scene3D | null>(null);
-  const papersRef = useRef<PersonPaper[]>([]);
+  const papersRef = useRef<CorpusPaper[]>([]);
   const onSelectRef = useRef(onSelect);
-  const highlightsRef = useRef<PersonPaper[]>([]);
+  const highlightsRef = useRef<CorpusPaper[]>([]);
   const colourRaf = useRef(0);
   const trajectoryColour = useRef(colourByDomain);
   const growRaf = useRef(0); // the roots growing
@@ -1498,11 +1510,7 @@ export default function PaperCube({
         icons.w[i] = r * ICON_HEIGHT * ICON_ASPECT;
         m4.makeScale(r * 1.1, 1, r * 1.1).setPosition(x, 0.015, z);
         shadow.setMatrixAt(i, m4);
-        col.setRGB(
-          cA.r * p.sensing + cB.r * p.communication + cC.r * p.computing,
-          cA.g * p.sensing + cB.g * p.communication + cC.g * p.computing,
-          cA.b * p.sensing + cB.b * p.communication + cC.b * p.computing,
-        );
+        blend(col, tintOf(p));
         front.setColorAt(i, colourByDomain ? col : new THREE.Color("#82a2a8"));
       });
       shadow.instanceMatrix.needsUpdate = true;
@@ -1586,7 +1594,7 @@ export default function PaperCube({
     s.syncView();
     s.render();
     if (!anim) revealRef.current(yearMax, true);
-  }, [papers, yearMin, yearMax, sizeBy, mode, ghost, space, frame, colourByDomain, reportColourSettled]);
+  }, [papers, yearMin, yearMax, sizeBy, mode, ghost, space, frame, colourByDomain, tintOf, reportColourSettled]);
 
   // ---- trajectory: roots that grow up the axis through the person's highlight papers ----
   useEffect(() => {
@@ -1651,11 +1659,7 @@ export default function PaperCube({
         icons.pos.set(pts[i], 3 * i);
         icons.h[i] = r * ICON_HEIGHT;
         icons.w[i] = r * ICON_HEIGHT * ICON_ASPECT;
-        col.setRGB(
-          cA.r * p.sensing + cB.r * p.communication + cC.r * p.computing,
-          cA.g * p.sensing + cB.g * p.communication + cC.g * p.computing,
-          cA.b * p.sensing + cB.b * p.communication + cC.b * p.computing,
-        );
+        blend(col, tintOf(p));
         if (!colourByDomain) col.set("#528591");
         edgeCols.push(col.clone().lerp(ink, 0.3)); // a branch wears the colour of the paper it ends on
         front.setColorAt(i, colourByDomain ? col : col.lerp(PAPER_GREY, 0.2));
@@ -1765,7 +1769,7 @@ export default function PaperCube({
     }
     s.syncView();
     s.render();
-  }, [highlights, mode, sizeBy, yearMin, yearMax, space, frame, colourByDomain, reportColourSettled]);
+  }, [highlights, mode, sizeBy, yearMin, yearMax, space, frame, colourByDomain, tintOf, reportColourSettled]);
 
   // Also settle immediate/reduced-motion updates after both mesh effects have run.
   useEffect(() => {

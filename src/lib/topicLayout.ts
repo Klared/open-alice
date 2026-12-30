@@ -1,4 +1,4 @@
-import { hasUmap, type PersonPaper } from "./personPapers";
+import { hasUmap, type CorpusPaper } from "./personPapers";
 
 export interface UmapFrame {
   cx: number;
@@ -24,7 +24,7 @@ export function topicPoint(p: { ux: number; uy: number }, frame: UmapFrame): [nu
 }
 
 /** Build once from the complete corpus, never from the selected year window. */
-export function topicFrame(papers: PersonPaper[]): UmapFrame {
+export function topicFrame(papers: CorpusPaper[]): UmapFrame {
   const ps = papers.filter(hasUmap).filter(p => p.year > 0);
   const range = (values: number[]): [number, number] => {
     if (!values.length) return [0.5, 0.5];

@@ -4,24 +4,22 @@ import { isGeoScope } from "../../lib/institutions";
 import type { Person } from "../../types";
 import { fmtInt } from "../../lib/format";
 import { DOMAIN_LABELS, DOMAIN_ORDER } from "../../lib/geoAggregate";
-import { matchesPersonSearch } from "../../lib/people";
+import { filterByTimeWindow, matchesPersonSearch } from "../../lib/people";
 import { studyInstitutionName } from "../../lib/studyInstitutionName";
 import { DOMAIN_COLORS_VIVID, dominantDomainOf, type DomainKey } from "../../lib/ternary";
 import YearlyChart from "../YearlyChart/YearlyChart";
 import MetricHelp from "./MetricHelp";
-import { registerUiState, takePendingUi } from "../../lib/navHistory";
+import { departWithHistory, registerUiState, takePendingUi } from "../../lib/navHistory";
 import { takePanelRect } from "../ScopePanel/panelBridge";
 import "./TableView.css";
 import { RichTitle } from "../RichTitle/RichTitle";
 import { DetailContext } from "./DetailContext";
 import { PaperFocusContext } from "../PersonExplorer/PaperFocusContext";
-import { fetchPersonPapers, type PersonPaper } from "../../lib/personPapers";
-import { citationsSince, papersSince, sortFieldPeople, type FieldSortKey } from "../../lib/fieldData";
+import { fetchPapers, type CorpusPaper } from "../../lib/personPapers";
 import { inSubfield } from "../../lib/fieldPeople";
 import type { FieldAxes } from "../../types/fieldPeople";
 import Explorer from "../PersonExplorer/Explorer";
-import FieldPersonDetail from "../PersonExplorer/FieldPersonDetail";
-import Unknown from "../Unknown";
+import { yearsOf } from "../../lib/fieldData";
 import { useGoToResearcher } from "./useGoToResearcher";
 
 interface TableViewProps {
@@ -38,25 +36,13 @@ type SortKey =
   | "quantum_papers"
   | "total_papers"
   | "first_year"
-  | "last_year"
-  | FieldSortKey;
+  | "last_year";
 
 const COLUMNS: { key: SortKey; label: string }[] = [
   { key: "name", label: "Name" },
   { key: "institution", label: "Institution" },
   { key: "quantum_h_index", label: "Corpus h-index" },
   { key: "quantum_papers", label: "Papers in corpus" },
-];
-
-/** The list of a field other than Quantum. Its figures follow the period, except the h-index. */
-const fieldColumns = (field: FieldAxes): { key: FieldSortKey | null; label: string; title?: string }[] => [
-  { key: "name", label: "Name" },
-  { key: "university", label: "University" },
-  { key: "papers", label: `${field.name} papers` },
-  { key: "citations", label: "Citations" },
-  { key: "h_index", label: `${field.name} h-index` },
-  { key: "last_year", label: "Last year", title: "Year of their last paper of the field that names this university" },
-  { key: null, label: "Subfields" },
 ];
 
 const PAGE_SIZE = 100;
@@ -67,9 +53,8 @@ const PAGE_SIZE = 100;
 // measure). Places sorted by People have no person column, so the List keeps
 // its own default.
 type ListSort = { key: SortKey; dir: "asc" | "desc" };
-function listSortFor(sort: PersonSort | PlaceSort, field: boolean): ListSort | null {
+function listSortFor(sort: PersonSort | PlaceSort): ListSort | null {
   if (sort === "name") return { key: "name", dir: "asc" };
-  if (field) return sort === "people" ? null : { key: sort, dir: "desc" };
   if (sort === "papers") return { key: "quantum_papers", dir: "desc" };
   if (sort === "citations") return { key: "quantum_h_index", dir: "desc" };
   return null;
@@ -78,13 +63,14 @@ function panelSortFor({ key, dir }: ListSort): "name" | "papers" | "citations" |
   if (key === "name" && dir === "asc") return "name";
   if (key === "quantum_papers" && dir === "desc") return "papers";
   if (key === "quantum_h_index" && dir === "desc") return "citations";
-  if ((key === "papers" || key === "citations") && dir === "desc") return key;
   return null;
 }
 
 function shareOf(p: Person, k: DomainKey): number {
   return (k === "sensing" ? p.sensing_share : k === "communication" ? p.communication_share : p.computing_share) ?? 0;
 }
+
+const corpusName = (field: FieldAxes | null) => (field ? field.name.toLowerCase() : "quantum");
 
 type CorpusTab = "works" | "recent" | "collaborators" | "topics";
 const CORPUS_TABS: { key: CorpusTab; label: string }[] = [
@@ -94,13 +80,13 @@ const CORPUS_TABS: { key: CorpusTab; label: string }[] = [
   { key: "topics", label: "Top topics" },
 ];
 /** How each list is ranked, shown when hovering the selector. */
-const CORPUS_TAB_HELP: Record<CorpusTab, string> = {
+const corpusTabHelp = (corpus: string): Record<CorpusTab, string> => ({
   works: "Ranked using OpenAlex records: citation counts, then newer years.",
   recent: "Ranked using OpenAlex records: publication year, then citation counts.",
   collaborators:
-    "Researchers in Alice ranked by shared papers in the quantum corpus. This is not the researcher’s complete collaboration network.",
+    `Researchers in Alice ranked by shared papers in the ${corpus} corpus. This is not the researcher’s complete collaboration network.`,
   topics: "Top topics from the OpenAlex author profile, in the order supplied by the dataset.",
-};
+});
 const LIST_SIZE = 5;
 // Remembered across people: the panel remounts per person, and hopping collaborator to collaborator should keep
 // the Top collaborators tab open.
@@ -108,7 +94,8 @@ let lastCorpusTab: CorpusTab = "works";
 
 /** Small switchable list under "Example corpus works": most cited works, top collaborators, top OpenAlex topics. */
 function CorpusList({ person }: { person: Person }) {
-  const { collaborations, peopleById } = useContext(DetailContext);
+  const { collaborations, peopleById, field } = useContext(DetailContext);
+  const fieldId = field?.id ?? null;
   const goToResearcher = useGoToResearcher();
   const focus = useContext(PaperFocusContext);
   const [tab, setTabState] = useState<CorpusTab>(() => (takePendingUi("corpusTab") as CorpusTab | undefined) ?? lastCorpusTab);
@@ -117,26 +104,26 @@ function CorpusList({ person }: { person: Person }) {
     lastCorpusTab = t;
     setTabState(t);
   };
-  const [papers, setPapers] = useState<PersonPaper[] | null>(null);
+  const [papers, setPapers] = useState<CorpusPaper[] | null>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     if ((tab !== "works" && tab !== "recent") || papers || failed) return;
     let alive = true;
-    fetchPersonPapers(person.id)
+    fetchPapers(fieldId, person.id)
       .then((p) => alive && setPapers(p))
       .catch(() => alive && setFailed(true));
     return () => {
       alive = false;
     };
-  }, [tab, papers, failed, person.id]);
+  }, [tab, papers, failed, fieldId, person.id]);
 
   // never leave a paper lit in the 3D view when the list goes away or changes
   useEffect(() => () => focus.hover(null), [focus, tab, person.id]);
 
   const topWorks = useMemo(() => {
     if (!papers) return null;
-    const byCitations = (a: PersonPaper, b: PersonPaper) => b.citations - a.citations;
+    const byCitations = (a: CorpusPaper, b: CorpusPaper) => b.citations - a.citations;
     const sorted = [...papers].sort(tab === "recent" ? (a, b) => b.year - a.year || byCitations(a, b) : byCitations);
     return sorted.slice(0, LIST_SIZE);
   }, [papers, tab]);
@@ -212,7 +199,7 @@ function CorpusList({ person }: { person: Person }) {
         value={tab}
         onChange={(e) => setTab(e.target.value as CorpusTab)}
         aria-label="What to list for this researcher"
-        title={CORPUS_TAB_HELP[tab]}
+        title={corpusTabHelp(corpusName(field))[tab]}
       >
         {CORPUS_TABS.map((t) => (
           <option key={t.key} value={t.key}>
@@ -225,11 +212,54 @@ function CorpusList({ person }: { person: Person }) {
   );
 }
 
+/** What takes the place of the domain profile in a field other than Quantum. */
+function SubfieldLines({ person, field }: { person: Person; field: FieldAxes }) {
+  const { state, dispatch } = useAppState();
+  const inQuantum = useContext(DetailContext).quantumById.get(person.id);
+  const papersIn = field.subfields
+    .map((s) => ({ ...s, papers: person.fieldRecord?.subfields[s.id]?.papers.all ?? 0 }))
+    .filter((s) => s.papers > 0)
+    .sort((a, b) => b.papers - a.papers);
+
+  function openInQuantum(target: Person) {
+    departWithHistory(state); // Back returns to this field
+    dispatch({
+      type: "OPEN_IN_FIELD",
+      shard: "quantum",
+      id: target.id,
+      scope: target.university,
+      window: filterByTimeWindow([target], state.timeWindow).length ? state.timeWindow : "all",
+    });
+  }
+
+  return (
+    <>
+      <div className="detail-line detail-subfields">
+        <MetricHelp
+          label="Subfield profile"
+          explanation="How many of this researcher’s corpus papers are in each subfield, by Alice’s provisional rule. A paper can be in several subfields, or in none, so these are not shares."
+        />
+        <b>{papersIn.length ? papersIn.map((s) => <span key={s.id}>{s.name} {fmtInt(s.papers)}</span>) : "—"}</b>
+      </div>
+      {inQuantum && (
+        <div className="detail-line">
+          <span>Also in Quantum</span>
+          <button type="button" className="detail-link-btn" onClick={() => openInQuantum(inQuantum)}>
+            Open that profile
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
 export function PersonDetail({ person, onExplore }: { person: Person; onExplore?: () => void }) {
   const { field } = useContext(DetailContext);
-  if (field && person.fieldRecord) return <FieldPersonDetail person={person} record={person.fieldRecord} field={field} />;
+  const corpus = corpusName(field);
   const dom = dominantDomainOf(person);
   const hasYearly = person.yearly && Object.keys(person.yearly).length >= 2;
+  // The last year of a field's record only counts papers naming their university.
+  const [firstYear, lastYear] = field ? yearsOf(person) : [person.first_year, person.last_year];
   return (
     <div className="detail-panel">
       <div className="detail-col">
@@ -247,7 +277,7 @@ export function PersonDetail({ person, onExplore }: { person: Person; onExplore?
         </div>
         <div className="detail-line">
           <span>Total works</span>
-          <b>{person.total_papers}</b>
+          <b>{person.total_papers ?? "Not available"}</b>
         </div>
         {person.current_institution && (
           <div className="detail-line">
@@ -261,7 +291,7 @@ export function PersonDetail({ person, onExplore }: { person: Person; onExplore?
         <div className="detail-line">
           <span>Active years</span>
           <b>
-            {person.first_year ?? "?"}–{person.last_year ?? "?"}
+            {firstYear ?? "?"}–{lastYear ?? "?"}
           </b>
         </div>
 
@@ -283,19 +313,23 @@ export function PersonDetail({ person, onExplore }: { person: Person; onExplore?
         <div className="detail-line">
           <MetricHelp
             label="Works in corpus"
-            explanation="The number of this researcher’s works included in Alice’s quantum corpus, based on Alice’s quantum classification."
+            explanation={`The number of this researcher’s works included in Alice’s ${corpus} corpus, based on Alice’s ${corpus} classification.`}
           />
           <b>{person.quantum_papers}</b>
         </div>
-        <div className="detail-line">
-          <MetricHelp
-            label="Domain profile"
-            explanation="The strongest domain in Alice’s modelled profile. We average paper-level domain scores, exclude ‘Other’, and rescale Sensing, Communication and Computing to total 100%."
-          />
-          <b>{dom ? `${DOMAIN_LABELS[dom]} ${Math.round(shareOf(person, dom) * 100)}%` : "—"}</b>
-        </div>
+        {field ? (
+          <SubfieldLines person={person} field={field} />
+        ) : (
+          <div className="detail-line">
+            <MetricHelp
+              label="Domain profile"
+              explanation="The strongest domain in Alice’s modelled profile. We average paper-level domain scores, exclude ‘Other’, and rescale Sensing, Communication and Computing to total 100%."
+            />
+            <b>{dom ? `${DOMAIN_LABELS[dom]} ${Math.round(shareOf(person, dom) * 100)}%` : "—"}</b>
+          </div>
+        )}
         {hasYearly && (
-          <YearlyChart yearly={person.yearly!} />
+          <YearlyChart yearly={person.yearly!} corpus={`${corpus} corpus`} />
         )}
       </div>
       <div className="detail-col">
@@ -325,39 +359,12 @@ function valueOf(p: Person, key: SortKey): string | number {
     case "institution":
     case "country":
       return p[key] ?? "";
-    default:
-      return ""; // the other keys are of fieldColumns, sorted by sortFieldPeople
   }
-}
-
-/** One row of a field other than Quantum. */
-function FieldCells({ person: p, field, cutoff }: { person: Person; field: FieldAxes; cutoff: number }) {
-  const own = field.subfields.filter((s) => inSubfield(p, s.id, cutoff));
-  return (
-    <>
-      <td>{p.name}</td>
-      <td>{studyInstitutionName(p.university)}</td>
-      <td>{fmtInt(papersSince(p, cutoff))}</td>
-      <td>{fmtInt(citationsSince(p, cutoff))}</td>
-      <td>{p.quantum_h_index ?? <Unknown />}</td>
-      <td>{p.last_year ?? <Unknown />}</td>
-      <td className="table-subfields">
-        {own.map((s) => (
-          <span key={s.id} title={s.name}>
-            <i style={{ background: s.colour }} aria-hidden="true" />
-            {s.name.split(" ")[0]}
-          </span>
-        ))}
-        {!own.length && (p.fieldMix || !p.fieldRecord?.mix.all ? "no paper in a subfield" : "none in this period")}
-      </td>
-    </>
-  );
 }
 
 export default function TableView({ people }: TableViewProps) {
   const { state, dispatch } = useAppState();
   const { field, cutoff } = useContext(DetailContext);
-  const columns: { key: SortKey | null; label: string; title?: string }[] = field ? fieldColumns(field) : COLUMNS;
   // The list is the scope panel opened out: arriving from a view, it grows from
   // where the panel stood (a clip, so nothing inside is stretched).
   const panelRef = useRef<HTMLDivElement>(null);
@@ -383,7 +390,7 @@ export default function TableView({ people }: TableViewProps) {
   const [initialSort] = useState<ListSort>(() =>
     restored?.sortKey
       ? { key: restored.sortKey as SortKey, dir: (restored.sortDir as "asc" | "desc" | undefined) ?? "desc" }
-      : (listSortFor(personLevel ? state.personSort : state.placeSort, field != null) ?? { key: field ? "papers" : "quantum_papers", dir: "desc" }),
+      : (listSortFor(personLevel ? state.personSort : state.placeSort) ?? { key: "quantum_papers", dir: "desc" }),
   );
   const [sortKey, setSortKey] = useState<SortKey>(initialSort.key);
   const [sortDir, setSortDir] = useState<"asc" | "desc">(initialSort.dir);
@@ -422,7 +429,6 @@ export default function TableView({ people }: TableViewProps) {
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();
     const rows = people.filter((person) => (!needle || isFound(person, needle)) && isInPicked(person));
-    if (field) return sortFieldPeople(rows, sortKey as FieldSortKey, sortDir, cutoff);
     const sorted = [...rows].sort((a, b) => {
       const va = valueOf(a, sortKey);
       const vb = valueOf(b, sortKey);
@@ -431,7 +437,7 @@ export default function TableView({ people }: TableViewProps) {
     });
     if (sortDir === "desc") sorted.reverse();
     return sorted;
-  }, [people, search, isFound, isInPicked, field, cutoff, sortKey, sortDir]);
+  }, [people, search, isFound, isInPicked, sortKey, sortDir]);
 
   // The strip under the toolbar: one segment per primary domain, as wide as its share of the whole list
   // (before the search). A chosen domain takes the full width: the others stay, with no width, so the strip
@@ -551,7 +557,6 @@ export default function TableView({ people }: TableViewProps) {
             }}
           />
           <span className="table-count">{filtered.length.toLocaleString()} {field && filtered.length === 1 ? "person" : "people"}</span>
-          {field && <span className="table-note">Provisional subfields: someone can be in several, or in none</span>}
           <div className="table-pager">
             <button type="button" disabled={clampedPage === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>
               ‹
@@ -568,7 +573,7 @@ export default function TableView({ people }: TableViewProps) {
             </button>
           </div>
           {domainStrip.length > 0 && (
-            <div className="domain-strip" role="group" aria-label={field ? "Filter by subfield" : "Filter by primary domain"}>
+            <div className="domain-strip" role="group" aria-label={field ? "Filter by subfield" : "Filter by primary domain"} title={field ? "Provisional subfields: someone can be in several, or in none" : undefined}>
               {domainStrip.map(({ key, label, colour, count, share, width, centre, pressed }) => (
                 <button
                   key={key}
@@ -596,11 +601,11 @@ export default function TableView({ people }: TableViewProps) {
           )}
         </div>
         <div className="table-scroll">
-          <table className={"people-table" + (field ? " field-table" : "")}>
+          <table className="people-table">
             <thead>
               <tr>
-                {columns.map(({ key, label, title }) => (
-                  <th key={label} title={title} className={key ? undefined : "unsorted"} onClick={key ? () => toggleSort(key) : undefined}>
+                {COLUMNS.map(({ key, label }) => (
+                  <th key={key} onClick={() => toggleSort(key)}>
                     {label}
                     {sortKey === key && <span className="sort-arrow">{sortDir === "asc" ? " ▲" : " ▼"}</span>}
                   </th>
@@ -617,19 +622,13 @@ export default function TableView({ people }: TableViewProps) {
                       data-person-row={p.id}
                       onClick={() => dispatch({ type: "SET_PINNED", id: expanded ? null : p.id })}
                     >
-                      {field ? (
-                        <FieldCells person={p} field={field} cutoff={cutoff} />
-                      ) : (
-                        <>
-                          <td>{p.name}</td>
-                          <td>{studyInstitutionName(p.institution)}</td>
-                          <td>{p.quantum_h_index ?? p.h_index ?? "—"}</td>
-                          <td>{p.quantum_papers}</td>
-                        </>
-                      )}
+                      <td>{p.name}</td>
+                      <td>{studyInstitutionName(p.institution)}</td>
+                      <td>{p.quantum_h_index ?? p.h_index ?? "—"}</td>
+                      <td>{p.quantum_papers}</td>
                     </tr>
                     <tr className="detail-row">
-                      <td colSpan={columns.length}>
+                      <td colSpan={COLUMNS.length}>
                         <div className={"detail-collapse" + (expanded ? " expanded" : "")}>
                           <div className="detail-collapse-inner">
                             {expanded && (
@@ -651,7 +650,7 @@ export default function TableView({ people }: TableViewProps) {
               })}
               {field && !filtered.length && (
                 <tr className="table-none">
-                  <td colSpan={columns.length} role="status">
+                  <td colSpan={COLUMNS.length} role="status">
                     {search.trim() ? `No researcher here matches “${search.trim()}”.` : "No researchers in this place, period and subfield."}
                   </td>
                 </tr>
