@@ -180,6 +180,8 @@
 
 .table-scroll {
   flex: 1;
+  min-height: 0;
+  container-type: size;
   overflow: auto;
 }
 
@@ -295,7 +297,12 @@
    — the usual max-height trick either clips tall content or leaves dead
    transition time on short content. */
 .detail-collapse {
+  /* as wide as what shows of the table, and it stays put when the table scrolls sideways */
+  position: sticky;
+  left: 0;
+  width: 100cqw;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 0fr;
   transition: grid-template-rows 0.28s ease;
 }
@@ -547,4 +554,22 @@
   letter-spacing: normal;
   text-transform: none;
   color: var(--ink);
+}
+
+/* On a narrow screen the list takes the width and its toolbar wraps. */
+@media (max-width: 900px) {
+  .table-overlay {
+    padding: 88px 16px 84px;
+  }
+
+  .table-toolbar {
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    padding: 12px 16px;
+  }
+
+  .table-toolbar input {
+    flex: 1 0 100%;
+    max-width: none;
+  }
 }

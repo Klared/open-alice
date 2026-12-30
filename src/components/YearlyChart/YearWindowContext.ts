@@ -9,6 +9,13 @@ export interface YearWindow {
   lo: number;
   hi: number;
   filtered: boolean;
+  /** The last year whose papers have appeared so far, while they come in. */
+  revealYear?: number | null;
+  /** False until the papers have all appeared: the slider waits for them. */
+  ready?: boolean;
+  /** Where the lower handle is drawn during the opening demonstration; the filter stays on whole years. */
+  demoHandleYear?: number | null;
+  onHoverYear?: (year: number | null) => void;
   onChange: (range: [number, number]) => void;
   onReset: () => void;
 }

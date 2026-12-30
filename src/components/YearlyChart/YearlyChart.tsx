@@ -49,6 +49,7 @@ export default function YearlyChart({ yearly, corpus = "quantum corpus" }: { yea
   const n = years.length;
   const wlo = win ? win.lo : first;
   const whi = win ? win.hi : last;
+  const handleLo = win?.demoHandleYear ?? wlo;
   const yearAt = (clientX: number) => {
     const r = stripRef.current!.getBoundingClientRect();
     const y = first + Math.floor(((clientX - r.left) / r.width) * n);
@@ -119,14 +120,14 @@ export default function YearlyChart({ yearly, corpus = "quantum corpus" }: { yea
           )}
         </span>
       </div>
-      <div className="yc-bars" onMouseLeave={() => setHover(null)}>
+      <div className="yc-bars" onMouseLeave={() => { setHover(null); win?.onHoverYear?.(null); }}>
         {years.map((y) => {
           const v = valueOf(y);
           return (
             <div
               key={y}
-              className={"yc-slot" + (hover === y ? " is-hover" : "") + (win && (y < wlo || y > whi) ? " is-out" : "")}
-              onMouseEnter={() => setHover(y)}
+              className={"yc-slot" + (hover === y ? " is-hover" : "") + (win && (y < wlo || y > whi || (win.revealYear != null && y > win.revealYear)) ? " is-out" : "")}
+              onMouseEnter={() => { setHover(y); win?.onHoverYear?.(y); }}
               title={`${y}: ${fmt(v)} ${noun(v)}`}
             >
               <div className={"yc-bar" + (v === 0 ? " is-zero" : "")} style={{ height: v === 0 ? undefined : `${Math.max(4, (v / max) * 100)}%` }} />
@@ -135,11 +136,11 @@ export default function YearlyChart({ yearly, corpus = "quantum corpus" }: { yea
         })}
       </div>
       {win && (
-        <div className="yc-range" ref={stripRef} onPointerDown={onTrackDown} aria-label="Year range">
+        <div className="yc-range" inert={win.ready === false} data-waiting={win.ready === false || undefined} ref={stripRef} onPointerDown={onTrackDown} aria-label="Year range">
           <div className="yc-range-line" />
           <div
             className="yc-range-band"
-            style={{ left: left(wlo), width: `${((whi - wlo + 1) / n) * 100}%` }}
+            style={{ left: left(handleLo), width: `${((whi - handleLo + 1) / n) * 100}%` }}
             onPointerDown={begin("band")}
             onPointerMove={move}
             onPointerUp={end}
@@ -147,7 +148,7 @@ export default function YearlyChart({ yearly, corpus = "quantum corpus" }: { yea
           />
           {(
             [
-              ["lo", left(wlo), wlo],
+              ["lo", left(handleLo), wlo],
               ["hi", left(whi + 1), whi],
             ] as const
           ).map(([which, x, yr]) => (
@@ -172,7 +173,7 @@ export default function YearlyChart({ yearly, corpus = "quantum corpus" }: { yea
       )}
       <div className="yc-axis">
         <span>{win && win.filtered ? wlo : first}</span>
-        {win && win.filtered && (
+        {win && win.filtered && win.demoHandleYear == null && (
           <button type="button" className="yc-reset" onClick={win.onReset}>
             show all {first}–{last}
           </button>

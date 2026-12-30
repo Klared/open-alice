@@ -105,255 +105,6 @@
   pointer-events: none;
 }
 
-.pe-count {
-  position: absolute;
-  left: 18px;
-  bottom: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  font-family: var(--serif);
-  font-style: italic;
-  font-size: 13px;
-  line-height: 1.3;
-  color: var(--ink-dim);
-  pointer-events: none;
-}
-
-.pe-count span {
-  color: var(--ink-faint);
-  text-transform: none;
-  letter-spacing: 0.02em;
-}
-
-/* the "?" beside the count line, with its tooltip (Trajectory mode) */
-.pe-help {
-  position: absolute;
-  left: 18px;
-  bottom: 70px;
-}
-
-.pe-help-btn {
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  font-family: var(--serif);
-  font-style: italic;
-  font-size: 13px;
-  line-height: 18px;
-  color: var(--ink-dim);
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: 50%;
-  cursor: help;
-}
-
-.pe-help-btn:hover,
-.pe-help-btn:focus-visible {
-  color: var(--ink);
-  border-color: var(--ink-dim);
-  outline: none;
-}
-
-.pe-help-tip {
-  position: absolute;
-  left: 0;
-  bottom: 28px;
-  width: min(320px, calc(100vw - 80px));
-  padding: 12px 14px 4px;
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: 14px; /* matches the panel's own corner */
-  box-shadow: 0 10px 30px rgba(24, 24, 22, 0.14);
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--ink);
-  opacity: 0;
-  visibility: hidden;
-  transform: translateY(4px);
-  transition: opacity 140ms ease, transform 140ms ease, visibility 140ms;
-  pointer-events: none;
-  z-index: 5;
-}
-
-.pe-help-tip b {
-  display: block;
-  margin-bottom: 6px;
-  font-family: var(--sans);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.pe-help-tip p {
-  margin: 0 0 8px;
-}
-
-.pe-help:hover .pe-help-tip,
-.pe-help:focus-within .pe-help-tip {
-  opacity: 1;
-  visibility: visible;
-  transform: none;
-}
-
-.pe-card {
-  position: absolute;
-  left: 0;
-  top: 0;
-  visibility: hidden; /* placed beside the selected paper by the explorer */
-  width: min(400px, calc(100% - 40px));
-  padding: 13px 16px 12px;
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  box-shadow: 0 10px 30px rgba(24, 24, 22, 0.14);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-  will-change: transform;
-  animation: pe-pop 170ms ease-out;
-}
-
-/* speech-bubble tail: a line-coloured triangle with a paper triangle on top, pointing at the paper */
-.pe-card::before,
-.pe-card::after {
-  content: "";
-  position: absolute;
-  width: 0;
-  height: 0;
-  border: solid transparent;
-}
-
-.pe-card::before {
-  top: calc(var(--tail-y, 40px) - 12px);
-  border-width: 12px;
-}
-
-.pe-card::after {
-  top: calc(var(--tail-y, 40px) - 11px);
-  border-width: 11px;
-}
-
-.pe-card[data-side="right"]::before {
-  left: -24px;
-  border-right-color: var(--line);
-}
-
-.pe-card[data-side="right"]::after {
-  left: -21px;
-  border-right-color: var(--paper);
-}
-
-.pe-card[data-side="left"]::before {
-  right: -24px;
-  border-left-color: var(--line);
-}
-
-.pe-card[data-side="left"]::after {
-  right: -21px;
-  border-left-color: var(--paper);
-}
-
-/* opacity only: the card is positioned with transform, which an animation here would override */
-@keyframes pe-pop {
-  from {
-    opacity: 0;
-  }
-}
-
-.pe-card-interp {
-  margin-top: 10px;
-  font-family: var(--serif);
-  font-style: italic;
-  font-size: 12.5px;
-  color: var(--ink-dim);
-}
-
-.pe-card-domains {
-  display: flex;
-  flex-wrap: nowrap;
-  gap: 14px;
-  margin-top: 4px;
-  color: var(--ink);
-  white-space: nowrap;
-}
-
-/* the domain colour is an underline under its name and share */
-.pe-card-domain {
-  padding-bottom: 2px;
-  border-bottom: 2px solid transparent;
-}
-
-.pe-card-domain b {
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.pe-card-title {
-  font-family: var(--serif);
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 1.25;
-  padding-right: 18px;
-  overflow-wrap: anywhere; /* long titles wrap inside the card instead of running past it */
-}
-
-.pe-card-title .katex {
-  max-width: 100%;
-  overflow-x: auto;
-  overflow-y: hidden;
-}
-
-.pe-card-meta {
-  margin-top: 6px;
-  color: var(--ink-dim);
-  font-variant-numeric: tabular-nums;
-}
-
-.pe-card-sub {
-  margin-top: 8px;
-  font-family: var(--serif);
-  font-style: italic;
-  font-size: 13px;
-  line-height: 1.3;
-  color: var(--ink-dim);
-}
-
-.pe-card-links {
-  display: flex;
-  gap: 16px;
-  margin-top: 10px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line-soft);
-}
-
-.pe-card-links a {
-  color: var(--thinker);
-  text-decoration: none;
-  font-size: 11px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.pe-card-links a:hover {
-  text-decoration: underline;
-}
-
-.pe-card-x {
-  position: absolute;
-  top: 7px;
-  right: 9px;
-  border: 0;
-  background: none;
-  font-size: 15px;
-  color: var(--ink-faint);
-  cursor: pointer;
-}
-
-.pe-card-x:hover {
-  color: var(--ink);
-}
-
 @media (max-width: 900px) {
   .pe-modal {
     flex-direction: column;
@@ -450,78 +201,142 @@
   line-height: 1.2;
 }
 
-/* Domain colours: what the colours of the papers mean (shown only while "Domain colour" is on) */
-.pe-legend {
+/* The card of a paper, the line under the scene and the domain key */
+.pe-card {
   position: absolute;
-  right: 18px;
-  bottom: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 12px 16px;
-  border-radius: 12px;
-  pointer-events: none;
-  /* it rises in when the colours come on and sinks away when they go off */
-  animation: pe-legend-out 260ms cubic-bezier(0.4, 0, 0.6, 1) both;
-}
-.pe-legend[data-on] {
-  animation: pe-legend-in 360ms cubic-bezier(0.2, 0.7, 0.25, 1) both;
-}
-@keyframes pe-legend-in {
-  from {
-    opacity: 0;
-    visibility: visible;
-    transform: translateY(10px) scale(0.97);
-  }
-  to {
-    opacity: 1;
-    visibility: visible;
-    transform: none;
-  }
-}
-@keyframes pe-legend-out {
-  from {
-    opacity: 1;
-    visibility: visible;
-    transform: none;
-  }
-  to {
-    opacity: 0;
-    visibility: hidden;
-    transform: translateY(10px) scale(0.97);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .pe-legend,
-  .pe-legend[data-on] {
-    animation: none;
-  }
-  .pe-legend:not([data-on]) {
-    visibility: hidden;
-    opacity: 0;
-  }
-}
-.pe-legend-keys {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 20px;
-  font-family: var(--sans);
-  font-size: 14px;
-  color: var(--ink);
-}
-.pe-legend-key {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-.pe-legend-key i {
-  width: 12px;
-  height: 12px;
-  border-radius: 3px;
-  flex: none;
-}
-.pe-legend-note {
-  font-family: var(--sans);
+  right: 130px;
+  bottom: 18px;
+  width: min(340px, calc(100% - 160px));
+  padding: 14px 16px 13px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(24, 24, 22, 0.12);
   font-size: 12px;
+  animation: pe-fade 140ms ease-out;
+}
+
+.pe-card-title {
+  font-family: var(--serif);
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.pe-card-meta {
+  margin-top: 6px;
   color: var(--ink-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.pe-card-sub {
+  margin-top: 8px;
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--ink-dim);
+}
+
+.pe-card-links {
+  display: flex;
+  gap: 16px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.pe-card-links a {
+  color: var(--thinker);
+  text-decoration: none;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.pe-card-links a:hover {
+  text-decoration: underline;
+}
+
+.pe-card-anchored { right:auto; bottom:auto; width:min(320px, calc(100% - 24px)); max-height:calc(100% - 24px); overflow:auto; z-index:5; }
+.pe-domain-key { position:absolute; bottom:18px; right:18px; max-width:calc(100% - 36px); padding:10px 13px; background:var(--paper); border:1px solid var(--line-soft); border-radius:7px; font:12px var(--sans); animation:pe-key-in 300ms cubic-bezier(.2,.8,.2,1); transform-origin:bottom right; }
+.pe-domain-key > div { display:flex; gap:14px; flex-wrap:wrap; }
+.pe-domain-key span { display:flex; align-items:center; gap:6px; }
+.pe-domain-key i { width:9px; height:9px; border-radius:2px; }
+.pe-domain-key small { display:block; text-align:right; margin-top:5px; color:var(--ink-dim); }
+@keyframes pe-key-in { from {opacity:0; transform:scale(.2,.15);} to {opacity:1; transform:none;} }
+@media(prefers-reduced-motion:reduce) { .pe-domain-key { animation:none; } }
+
+.pe-card-pointer { position:absolute; inset:0; pointer-events:none; z-index:6; overflow:visible; animation:pe-fade 140ms ease-out; }
+.pe-card-pointer path { stroke:var(--line); stroke-width:1; fill:var(--paper); stroke-linejoin:round; }
+.pe-card-interpretation { margin-top:14px; padding-top:12px; border-top:1px solid var(--line-soft); }
+.pe-card-section-label { font:600 10px var(--sans); letter-spacing:.07em; text-transform:uppercase; color:var(--ink-faint); }
+.pe-card-domains { display:flex; flex-wrap:wrap; gap:10px 18px; margin:10px 0 0; }
+.pe-card-domains div { display:flex; flex-direction:column; gap:4px; }
+.pe-card-domains dt { display:flex; align-items:center; gap:5px; font-size:11px; color:var(--ink-dim); }
+.pe-card-domains dt i { width:7px; height:7px; border-radius:2px; }
+.pe-card-domains dd { margin:0 0 0 12px; font-size:13px; font-variant-numeric:tabular-nums; }
+
+/* The sheet and its pointer unfold together from the selected canvas object. */
+.pe-card-reveal { position:absolute; inset:0; z-index:5; pointer-events:none; animation:pe-card-unfold 300ms cubic-bezier(.2,.8,.2,1); }
+.pe-card-reveal .pe-card { pointer-events:auto; animation:none; }
+.pe-card-reveal .pe-card-pointer { animation:none; }
+@keyframes pe-card-unfold {
+  from { transform:scale(.1,.18); opacity:0; }
+  60% { opacity:1; }
+  to { transform:none; opacity:1; }
+}
+@media(prefers-reduced-motion:reduce) { .pe-card-reveal { animation:pe-fade 100ms ease-out; } }
+
+.pe-metadata { position:absolute; bottom:18px; left:18px; right:18px; display:flex; flex-wrap:wrap; align-items:flex-end; justify-content:space-between; gap:16px 24px; z-index:4; pointer-events:none; }
+.pe-metadata .pe-domain-key { position:static; margin-left:auto; max-width:100%; box-sizing:border-box; }
+.pe-context-help { flex:1 1 220px; max-width:300px; color:var(--ink-dim); font:11px/1.5 "Courier New", Courier, monospace; animation:pe-fade 350ms ease-out; }
+.pe-context-help p { margin:0; }
+@media(prefers-reduced-motion:reduce) { .pe-context-help { animation:none; } }
+
+.pe-branch-card { font:12px/1.6 "Courier New", Courier, monospace; color:var(--ink-dim); }
+.pe-branch-card strong { color:var(--ink); font-weight:600; }
+.pe-branch-card p { margin:10px 0 0; }
+
+.pe-card-presence { display:contents; }
+.pe-card-presence.is-closing .pe-card-reveal { animation:pe-card-fold 180ms cubic-bezier(.4,0,.8,.2) both; }
+.pe-card-presence.is-closing .pe-card { pointer-events:none; }
+@keyframes pe-card-fold {
+  from { transform:scale(1); opacity:1; }
+  to { transform:scale(.06,.12); opacity:0; }
+}
+@media(prefers-reduced-motion:reduce) {
+  .pe-card-presence.is-closing .pe-card-reveal { animation:pe-card-fade-out 100ms ease-out both; }
+}
+@keyframes pe-card-fade-out { from {opacity:1;} to {opacity:0;} }
+
+.pe-modal.embedded .pe-metadata { bottom:14px; gap:8px; }
+.pe-modal.embedded .pe-context-help { font-size:10px; max-width:270px; }
+.pe-modal.embedded .pe-domain-key { font-size:10px; padding:7px 9px; }
+
+/* On a narrow screen the opened row is as tall as the list below its header and the row itself, so the
+   details and all the papers are on screen together. */
+@media (max-width: 900px) {
+  .pe-modal.embedded {
+    height: max(360px, 100cqh - 72px);
+  }
+
+  .pe-modal.embedded .pe-left {
+    flex-basis: 34%;
+  }
+}
+
+/* On a phone the line under the scene would run over the first year, so the papers stop above it. */
+@media (max-width: 600px) {
+  .pe-modal.embedded .paper-cube {
+    bottom: 62px;
+  }
+
+  .pe-modal.embedded .pe-metadata {
+    bottom: 8px;
+  }
+
+  .pe-modal.embedded .pe-context-help {
+    max-width: none;
+  }
 }

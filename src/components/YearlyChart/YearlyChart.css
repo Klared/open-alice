@@ -110,6 +110,14 @@
   touch-action: none;
 }
 
+.yc-range {
+  transition: opacity 350ms ease;
+}
+
+.yc-range[data-waiting] {
+  opacity: 0;
+}
+
 .yc-range-line {
   position: absolute;
   left: 0;

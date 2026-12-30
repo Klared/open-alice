@@ -1,7 +1,10 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { hasUmap, type PersonPaper } from "../../lib/personPapers";
+import { topicPoint, type UmapFrame } from "../../lib/topicLayout";
+export type { UmapFrame } from "../../lib/topicLayout";
+import { cameraDistanceToFit, type CameraFitPoint } from "../../lib/cameraFit";
 import { DOMAIN_COLORS, DOMAIN_COLORS_VIVID } from "../../lib/ternary";
 
 export type PaperSizeMetric = "constant" | "citations" | "coauthors";
@@ -12,37 +15,40 @@ export type CubeMode = "papers" | "trajectory";
 /** What the floor plane means: the domain triangle, or a UMAP of paper embeddings (topics). */
 export type CubeSpace = "triangle" | "umap";
 
-/** Topics space framing, chosen per person so their papers fill the stage. */
-export interface UmapFrame {
-  cx: number;
-  cy: number;
-  scale: number;
+export interface PaperAnchor { x: number; y: number; radius: number; width: number; height: number }
+export interface BranchSelection {
+  from: PersonPaper;
+  to: PersonPaper;
+  point: [number, number, number];
 }
 
 interface PaperCubeProps {
+  wheelZoom?: boolean;
+  colourByDomain: boolean;
+  onAnchor: (anchor: PaperAnchor | null) => void;
+  onReveal: (year: number, done: boolean) => void;
+  onColourSettled?: () => void;
   papers: PersonPaper[]; // already year-filtered by the parent
   yearMin: number;
   yearMax: number;
   sizeBy: PaperSizeMetric;
   selectedWid: number | null;
-  /** A paper the pointer is over elsewhere (the researcher panel's lists): drawn in front and larger. */
-  hoverWid?: number | null;
-  /** Screen position (px, relative to this view) of the selected paper, or null when none is shown. Called whenever the
-   * camera moves or the selection changes, so a callout can follow the paper. */
-  onAnchor?: (a: { x: number; y: number } | null) => void;
   onSelect: (wid: number | null) => void;
+  selectedBranch: BranchSelection | null;
+  onSelectBranch: (branch: BranchSelection | null) => void;
   mode: CubeMode;
   space: CubeSpace;
-  /** Topics space: which UMAP point (0..1) sits on the vertical axis, and how many world units a UMAP unit spans. */
+  /** Topics space: fixed scale and translation, anchored to the first year in the complete corpus. */
   frame: UmapFrame;
   /** Trajectory mode: keep the individual papers visible as faint context. */
   ghost: boolean;
-  /** Tint each paper (and the trajectory) by its domain mix; false = the plain paper grey. */
-  colorByDomain: boolean;
-  /** Trajectory mode: the papers the line runs through, one per year (already year-filtered), oldest first. */
+  /** Trajectory mode: the papers the roots grow through (already year-filtered), oldest first. */
   highlights: PersonPaper[];
   /** Bump `n` to send the camera to the default view (n=0 applies instantly on mount). */
   view: { n: number };
+  demoRotation?: number | null;
+  hoveredYear?: number | null;
+  hoveredWid?: number | null;
 }
 
 // World units. The ternary triangle is SIDE wide; time runs up the Y axis over HEIGHT.
@@ -50,19 +56,16 @@ const SIDE = 10;
 const HEIGHT = 10;
 const R_MIN = 0.09;
 const R_MAX = 0.42;
-const HOVER_SCALE = 1.7; // a paper hovered in the researcher panel is drawn this much larger
 const GHOST_SCALE = 0.5; // paper icons shrink to this fraction behind the roots
 const GHOST_ALPHA = 0.28;
 const HIGHLIGHT_SCALE = 1.3; // highlight pages are a little bigger than the ghosts behind them
-const HIGHLIGHT_TINT = 0.8; // and lean harder toward their domain colour
 const GROW_SECONDS = 2.2; // the roots take this long to climb the whole axis
-const TRAJ_RADIUS = 0.045; // thickness of the trajectory line (world units)
-const TRAJ_STEPS = 24; // samples along the curve between two papers
+const YEARLY_PATH_RADIUS = 0.035; // constant width: the path encodes order, not a quantity
+const ROOT_STEPS = 22; // samples along each branch
 const ICON_HEIGHT = 1.9; // paper icon height as a multiple of the old dot radius
 const ICON_ASPECT = 0.64; // paper icon width / height
 const ICON_ALPHA = 0.85; // overlapping pages show through each other a little
 const PAPER_GREY = new THREE.Color(0xbfc0be); // the lab view's flat grey page
-const PAPER_TINT = 0.35; // how far a page leans toward its domain colour (0 = plain grey, 1 = full colour)
 const INK = 0x181816;
 const SERIF = "'EB Garamond', Georgia, 'Times New Roman', serif";
 
@@ -89,18 +92,6 @@ function pointXZ(p: { sensing: number; communication: number; computing: number 
   ];
 }
 
-// UMAP space has no box: papers float around a vertical time axis through the frame's centre.
-// Papers far from the cloud are pulled in softly (never past MAX_R) so a stray paper can't fly off the stage.
-const CORE_R = 3.2;
-const MAX_R = 4.6;
-function umapXZ(p: { ux: number; uy: number }, f: UmapFrame): XZ {
-  const x = (p.ux - f.cx) * f.scale;
-  const z = (p.uy - f.cy) * f.scale;
-  const r = Math.hypot(x, z);
-  if (r <= CORE_R) return [x, z];
-  const k = (CORE_R + (MAX_R - CORE_R) * Math.tanh((r - CORE_R) / (MAX_R - CORE_R))) / r;
-  return [x * k, z * k];
-}
 const GROUND_RADIUS = 6.5; // the soft ground gradient under the Topics cloud
 
 /** Footprint of the triangle prism, in order around its edge. */
@@ -126,7 +117,7 @@ function facesOf(space: CubeSpace): Face[] {
 }
 
 function paperXZ(space: CubeSpace, p: PersonPaper, f: UmapFrame): XZ {
-  return space === "umap" && hasUmap(p) ? umapXZ(p, f) : pointXZ(p);
+  return space === "umap" && hasUmap(p) ? topicPoint(p, f) : pointXZ(p);
 }
 
 /** Where a paper sits: its space position on the floor plane, and its year up the axis (with a small
@@ -134,7 +125,7 @@ function paperXZ(space: CubeSpace, p: PersonPaper, f: UmapFrame): XZ {
 function paperPoint(space: CubeSpace, p: PersonPaper, f: UmapFrame, yearMin: number, yearMax: number): [number, number, number] {
   const [x, z] = paperXZ(space, p, f);
   const span = Math.max(1, yearMax - yearMin);
-  const jitter = ((p.wid % 997) / 997 - 0.5) * (HEIGHT / span) * 0.6;
+  const jitter = space === "umap" && p.year === f.firstYear ? 0 : ((p.wid % 997) / 997 - 0.5) * (HEIGHT / span) * 0.6;
   const y = Math.min(HEIGHT, Math.max(0, ((p.year - yearMin) / span) * HEIGHT + jitter));
   return [x, y, z];
 }
@@ -145,46 +136,8 @@ const smoothstep = (a: number, b: number, x: number) => {
 };
 
 const TARGET = new THREE.Vector3(0, HEIGHT / 2, 0);
-// the viewing direction (and the field of view) of the home view; its distance is fitted to the papers
-const HOME = { offset: new THREE.Vector3(19, 7.5, 21.5), fov: 40 };
-
-/**
- * Where the camera goes so that every paper on screen is in view: it looks at the middle of the papers'
- * footprint and the whole time axis, from the home direction, backed off just far enough that the bounding
- * sphere of that box fits the narrower of the two fields of view. With no papers it is the plain home view.
- */
-function fitView(
-  papers: PersonPaper[],
-  space: CubeSpace,
-  frame: UmapFrame,
-  aspect: number,
-  fovDeg: number,
-): { target: THREE.Vector3; offset: THREE.Vector3 } {
-  if (!papers.length) return { target: TARGET.clone(), offset: HOME.offset.clone() };
-  let x0 = Infinity;
-  let x1 = -Infinity;
-  let z0 = Infinity;
-  let z1 = -Infinity;
-  for (const p of papers) {
-    const [x, z] = paperXZ(space, p, frame);
-    x0 = Math.min(x0, x);
-    x1 = Math.max(x1, x);
-    z0 = Math.min(z0, z);
-    z1 = Math.max(z1, z);
-  }
-  const pad = 1.2; // room for the paper icons and the labels around them
-  const w = Math.max(x1 - x0 + 2 * pad, 4);
-  const d = Math.max(z1 - z0 + 2 * pad, 4);
-  const radius = 0.5 * Math.sqrt(w * w + d * d + HEIGHT * HEIGHT);
-  const vfov = THREE.MathUtils.degToRad(fovDeg);
-  const half = Math.min(vfov, 2 * Math.atan(Math.tan(vfov / 2) * aspect)) / 2;
-  // never closer than 90 % of the home distance: a tight cluster should not blow the frame up past the stage
-  const dist = Math.min(150, Math.max(HOME.offset.length() * 0.9, (radius / Math.sin(half)) * 1.05));
-  return {
-    target: new THREE.Vector3((x0 + x1) / 2, HEIGHT / 2, (z0 + z1) / 2),
-    offset: HOME.offset.clone().setLength(dist),
-  };
-}
+// a touch further back than a tight fit, so corner labels and the year chips have room
+const HOME = { offset: new THREE.Vector3(0, 2, 24), fov: 32 };
 
 /** Editorial label: letterspaced serif caps, no box. Optional paper halo keeps it legible over dots. */
 function labelSprite(text: string, color: string, scale = 1, italic = false): THREE.Sprite {
@@ -389,7 +342,7 @@ function niceTicks(lo: number, hi: number): number[] {
 
 /** A plain page with a small folded corner (the Simplified look of the lab view). White, so the
  * instance colour sets the page colour; the fold is a slightly darker shade of it. */
-function paperTexture(): THREE.CanvasTexture {
+function paperTexture(outline = false): THREE.CanvasTexture {
   const c = document.createElement("canvas");
   c.width = 96;
   c.height = 150; // 0.64 aspect, like the lab icons
@@ -404,9 +357,9 @@ function paperTexture(): THREE.CanvasTexture {
   ctx.lineTo(l, b);
   ctx.closePath();
   ctx.fillStyle = "#ffffff";
-  ctx.fill();
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = "rgba(90,90,88,0.45)";
+  if (!outline) ctx.fill();
+  ctx.lineWidth = outline ? 8 : 3;
+  ctx.strokeStyle = outline ? "#181816" : "rgba(90,90,88,0.45)";
   ctx.stroke();
   // folded corner
   ctx.beginPath();
@@ -415,12 +368,38 @@ function paperTexture(): THREE.CanvasTexture {
   ctx.lineTo(r, t + fold);
   ctx.closePath();
   ctx.fillStyle = "#e0e0de";
-  ctx.fill();
+  if (!outline) ctx.fill();
   ctx.stroke();
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
   return tex;
+}
+
+/** A neutral glow around the page contour, with padding for the soft edge.
+ * Draw at twice the icon size so its centre matches paperTexture exactly. */
+function paperGlowTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 192;
+  canvas.height = 300;
+  const ctx = canvas.getContext("2d")!;
+  ctx.beginPath();
+  ctx.moveTo(53, 80);
+  ctx.lineTo(111, 80);
+  ctx.lineTo(139, 108);
+  ctx.lineTo(139, 220);
+  ctx.lineTo(53, 220);
+  ctx.closePath();
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 10;
+  ctx.strokeStyle = "rgba(255,255,255,0.95)";
+  // The soft neutral edge also remains visible against the white background.
+  ctx.shadowColor = "rgba(40,54,60,0.35)";
+  ctx.shadowBlur = 26;
+  ctx.stroke();
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
 }
 
 /** Per-paper icon placement, kept so the icons can be re-aimed at the camera whenever it moves. */
@@ -475,6 +454,7 @@ interface Scene3D {
   camera: THREE.PerspectiveCamera;
   controls: OrbitControls;
   chrome: THREE.Group;
+  ground: THREE.Mesh | null;
   dots: THREE.Group;
   ramp: THREE.DataTexture;
   /** The pickable (front) instanced mesh inside `dots`. */
@@ -486,13 +466,13 @@ interface Scene3D {
   nodes: THREE.InstancedMesh | null;
   traj: THREE.Group;
   halo: THREE.Sprite;
-  /** A paper hovered in the researcher panel, redrawn on top of the others and larger. */
-  hover: THREE.Sprite;
-  hoverWid: number | null;
   render: () => void;
+  introduceYears: (paperDuration: number) => void;
   /** Materials that fade as the camera rises toward a top-down view (set by the dots effect). */
   /** Crossfade the year chips between faces, and fade the dots, for the current camera angle. */
   syncView: () => void;
+  pulsePaper: (wid: number) => void;
+  clearGrowthPulses: () => void;
   /** Switch which footprint the year chips are arranged around (call before the chrome is rebuilt). */
   setSpace: (space: CubeSpace) => void;
   /** Which space the axes/frame currently drawn belong to, and how opaque they are (fades during a morph). */
@@ -513,17 +493,27 @@ interface Scene3D {
   growth: Growth | null;
   regrow: (() => void) | null;
   trajMode: CubeMode;
+  appearanceKey: string;
 }
 
 // ---- animations ------------------------------------------------------------------------------------
 // Papers appear, and move between spaces, in time order: oldest (bottom) first, newest (top) last.
 const STAGGER = 0.75; // s between the bottom and the top paper starting
 const PAPER_DUR = 0.55; // s each paper takes
+const COLOUR_SWEEP = 1.05;
+const COLOUR_POP = 0.44;
 const FADE_OUT = 0.25; // s the old axes take to disappear once the papers have settled
 const FADE_IN = 0.35; // s the new axes take to appear
 
 interface Anim {
-  kind: "intro" | "morph";
+  kind: "intro" | "morph" | "appearance";
+  duration: number;
+  pop: number;
+  colourWave: boolean;
+  fromSize: Float32Array;
+  toSize: Float32Array;
+  fromColour: Float32Array;
+  toColour: Float32Array;
   t0: number;
   from: Float32Array;
   to: Float32Array;
@@ -535,11 +525,19 @@ interface Anim {
   tPapers: number;
   space: CubeSpace;
   swapped: boolean;
+  shadow: THREE.InstancedMesh | null;
 }
 
 const unit = (x: number) => Math.min(1, Math.max(0, x));
 const easeInOut = (p: number) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
 const easeOutBack = (p: number) => 1 + 2.70158 * Math.pow(p - 1, 3) + 1.70158 * Math.pow(p - 1, 2);
+// Inverse cosine easing gives the rising wave a gentle start and finish, with a quicker middle.
+const colourDelay = (height: number) => Math.acos(1 - 2 * unit(height / HEIGHT)) / Math.PI * COLOUR_SWEEP;
+const colourBlend = (p: number) => 1 - Math.pow(1 - p, 3);
+// A quick lift followed by a soft landing; no perpetual bounce.
+const colourPop = (p: number) => p < 0.3
+  ? Math.sin(p / 0.3 * Math.PI / 2)
+  : (1 + Math.cos((p - 0.3) / 0.7 * Math.PI)) / 2;
 
 /** Apply `s.chromeAlpha` to everything in the chrome (the triangle's year chips follow it in syncView). */
 function applyChromeAlpha(s: Scene3D) {
@@ -551,13 +549,15 @@ function applyChromeAlpha(s: Scene3D) {
         m.userData.baseOpacity = m.opacity;
         m.userData.baseTransparent = m.transparent;
       }
-      m.transparent = s.chromeAlpha < 1 || m.userData.baseTransparent;
-      m.opacity = m.userData.baseOpacity * s.chromeAlpha;
+      // The topic ground expands with the papers, independently of the later frame fade.
+      const alpha = o === s.ground && s.anim?.kind === "intro" ? 1 : s.chromeAlpha;
+      m.transparent = alpha < 1 || m.userData.baseTransparent;
+      m.opacity = m.userData.baseOpacity * alpha;
     }
   });
 }
 
-/** Land everything: final positions and sizes, axes fully shown, trajectory back. */
+/** Land everything: final positions and sizes, axes fully shown, trajectory back, shadows in. */
 function finishAnim(s: Scene3D) {
   const a = s.anim;
   if (!a) return;
@@ -567,8 +567,10 @@ function finishAnim(s: Scene3D) {
   }
   if (s.chromeSpace !== a.space) buildChrome(s, a.space, s.years[0], s.years[1]);
   s.chromeAlpha = 1;
+  s.ground?.scale.set(1, 1, 1);
   applyChromeAlpha(s);
   s.traj.visible = true;
+  if (a.shadow) s.dots.add(a.shadow);
   s.anim = null;
   if (a.kind === "morph") s.regrow?.(); // the roots grow again in the new space
 }
@@ -582,20 +584,40 @@ function stepAnim(s: Scene3D, now: number): boolean {
     return false;
   }
   const t = (now - a.t0) / 1000;
+  if (a.kind === "intro" && s.ground) {
+    // The first-year root and the ground share (0, 0, 0). Expand in the
+    // ground plane over the same interval as the bottom-to-top paper reveal.
+    const radius = easeInOut(unit(t / a.tPapers));
+    s.ground.scale.set(radius, 1, radius);
+    applyChromeAlpha(s);
+  }
   let landed = true;
   for (let i = 0; i < d.w.length; i++) {
-    const p = unit((t - a.delay[i]) / PAPER_DUR);
+    const p = unit((t - a.delay[i]) / a.duration);
     if (p < 1) landed = false;
     if (a.kind === "morph") {
       const e = easeInOut(p);
       for (let c = 0; c < 3; c++) d.pos[3 * i + c] = a.from[3 * i + c] + (a.to[3 * i + c] - a.from[3 * i + c]) * e;
       d.k[i] = a.popIn[i] ? easeOutBack(p) : 1;
+    } else if (a.kind === "appearance") {
+      const e = easeInOut(p);
+      d.w[i] = a.fromSize[2*i] + (a.toSize[2*i] - a.fromSize[2*i]) * e;
+      d.h[i] = a.fromSize[2*i+1] + (a.toSize[2*i+1] - a.fromSize[2*i+1]) * e;
+      d.k[i] = 1 + (a.colourWave ? colourPop(p) : Math.sin(Math.PI * p)) * a.pop;
     } else {
       d.k[i] = easeOutBack(p);
     }
+    const e = a.colourWave ? colourBlend(p) : easeInOut(p);
+    if (s.points?.instanceColor) {
+      for (let c = 0; c < 3; c++) s.points.instanceColor.array[3*i+c] = a.fromColour[3*i+c] + (a.toColour[3*i+c] - a.fromColour[3*i+c]) * e;
+      s.points.instanceColor.needsUpdate = true;
+    }
   }
   if (!landed) return true;
-  if (a.kind === "intro") {
+  if (a.kind !== "morph") {
+    s.chromeAlpha = a.kind === "intro" ? unit((t - a.tPapers) / FADE_IN) : 1;
+    applyChromeAlpha(s);
+    if (s.chromeAlpha < 1) return true;
     finishAnim(s);
     return false;
   }
@@ -626,6 +648,8 @@ interface Growth {
   edges: { geo: THREE.BufferGeometry; segs: number; yp: number; dy: number }[];
   /** Height of each highlight page, which pops in when the growing tip reaches it. */
   ys: Float32Array;
+  wids: number[];
+  arrived: Set<number>;
 }
 
 /** Show the roots up to height `h` (Infinity = all of it): branches draw out from their parent,
@@ -634,7 +658,13 @@ function setGrowth(s: Scene3D, h: number) {
   const g = s.growth;
   if (!g) return;
   for (const e of g.edges) e.geo.setDrawRange(0, Math.floor(unit((h - e.yp) / e.dy) * e.segs) * TUBE_SIDES * 6);
-  if (s.hIcons) for (let i = 0; i < g.ys.length; i++) s.hIcons.k[i] = easeOutBack(unit((h - g.ys[i] + 0.1) / 0.7));
+  if (s.hIcons) for (let i = 0; i < g.ys.length; i++) {
+    s.hIcons.k[i] = easeOutBack(unit((h - g.ys[i] + 0.1) / 0.7));
+    if (h >= g.ys[i] && !g.arrived.has(i)) {
+      g.arrived.add(i);
+      s.pulsePaper(g.wids[i]);
+    }
+  }
 }
 
 function stepGrowth(s: Scene3D, now: number): boolean {
@@ -654,69 +684,47 @@ function stepGrowth(s: Scene3D, now: number): boolean {
   return true;
 }
 
-/** A soft dark glow on the floor fading out to nothing: the ground "shadow" of both spaces. */
-function groundGlow(radius: number): THREE.Mesh {
-  const gc = document.createElement("canvas");
-  gc.width = gc.height = 256;
-  const gctx = gc.getContext("2d")!;
-  const grad = gctx.createRadialGradient(128, 128, 0, 128, 128, 128);
-  grad.addColorStop(0, "rgba(24,24,22,0.16)");
-  grad.addColorStop(0.55, "rgba(24,24,22,0.06)");
-  grad.addColorStop(1, "rgba(24,24,22,0)");
-  gctx.fillStyle = grad;
-  gctx.fillRect(0, 0, 256, 256);
-  return new THREE.Mesh(
-    new THREE.CircleGeometry(radius, 48).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(gc), transparent: true, depthWrite: false }),
-  );
-}
-
 /** (Re)build the axes and frame for one space: the domain prism, or the Topics axis with its ground. */
 function buildChrome(s: Scene3D, space: CubeSpace, yearMin: number, yearMax: number) {
   const { chrome } = s;
+  s.ground = null;
   for (const child of [...chrome.children]) {
     chrome.remove(child);
     disposeObject(child);
   }
   s.setSpace(space);
   const V = (p: [number, number], y: number) => new THREE.Vector3(p[0], y, p[1]);
-  const inkMat = new THREE.MeshBasicMaterial({ color: 0x44443f });
-  const faintMat = new THREE.LineBasicMaterial({ color: INK, transparent: true, opacity: 0.22 });
   const span = Math.max(1, yearMax - yearMin);
 
   if (space === "umap") {
-    // No box: a soft ground gradient fading out from the axis, and one vertical time axis through the
-    // centre, with a small cross per tick and a single year chip at the bottom.
-    const ground = groundGlow(GROUND_RADIUS);
+    // Keep the ground in 3D; the first and last year stay fixed at the edge of the canvas.
+    const gc = document.createElement("canvas");
+    gc.width = gc.height = 256;
+    const gctx = gc.getContext("2d")!;
+    const grad = gctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+    grad.addColorStop(0, "rgba(24,24,22,0.16)");
+    grad.addColorStop(0.55, "rgba(24,24,22,0.06)");
+    grad.addColorStop(1, "rgba(24,24,22,0)");
+    gctx.fillStyle = grad;
+    gctx.fillRect(0, 0, 256, 256);
+    const ground = new THREE.Mesh(
+      new THREE.CircleGeometry(GROUND_RADIUS, 48).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(gc), transparent: true, depthWrite: false }),
+    );
     ground.position.y = 0.005;
+    const radius = s.anim?.kind === "intro" ? 0 : 1;
+    ground.scale.set(radius, 1, radius);
+    s.ground = ground;
     chrome.add(ground);
-    chrome.add(bar(V([0, 0], 0), V([0, 0], HEIGHT), 0.02, inkMat));
-    const arm = 0.45;
-    for (const yr of niceTicks(yearMin, yearMax)) {
-      const y = ((yr - yearMin) / span) * HEIGHT;
-      chrome.add(
-        new THREE.LineSegments(
-          new THREE.BufferGeometry().setFromPoints([V([-arm, 0], y), V([arm, 0], y), V([0, -arm], y), V([0, arm], y)]),
-          faintMat,
-        ),
-      );
-    }
-    // one year chip, at the foot of the axis (the earliest year); the crosses above mark the other years
-    const lbl = chipSprite(String(yearMin));
-    lbl.position.set(0.9, 0, 0); // no userData.face: syncView leaves it alone, so it stays visible from every angle
-    chrome.add(lbl);
     s.chromeSpace = space;
     applyChromeAlpha(s);
     return;
   }
 
+  const inkMat = new THREE.MeshBasicMaterial({ color: 0x44443f });
+  const faintMat = new THREE.LineBasicMaterial({ color: INK, transparent: true, opacity: 0.22 });
   const corners = TRIANGLE;
   const n = corners.length;
-  // the same soft ground glow as the Topics space, centred under the prism and spilling a little past its edges
-  const cen = corners.reduce((acc, k) => [acc[0] + k[0] / corners.length, acc[1] + k[1] / corners.length] as XZ, [0, 0] as XZ);
-  const glow = groundGlow(GROUND_RADIUS * 1.3);
-  glow.position.set(cen[0], -0.03, cen[1]);
-  chrome.add(glow);
   // floor: each corner glows in its domain colour (it doubles as the legend)
   const floor = new THREE.BufferGeometry();
   const pastel = (col: THREE.Color) => col.clone().lerp(new THREE.Color(0xfbfbf9), 0.72);
@@ -772,24 +780,49 @@ export default function PaperCube({
   yearMax,
   sizeBy,
   selectedWid,
-  hoverWid = null,
-  onAnchor,
   onSelect,
+  selectedBranch,
+  onSelectBranch,
   mode,
   space,
   frame,
   ghost,
-  colorByDomain,
   highlights,
   view,
+  colourByDomain,
+  onAnchor,
+  onReveal,
+  onColourSettled,
+  demoRotation = null,
+  hoveredYear = null,
+  hoveredWid = null,
+  wheelZoom = true,
 }: PaperCubeProps) {
+  const hoveredYearRef = useRef(hoveredYear);
+  useEffect(() => { hoveredYearRef.current = hoveredYear; }, [hoveredYear]);
+  const hoveredWidRef = useRef(hoveredWid);
+  useEffect(() => { hoveredWidRef.current = hoveredWid; }, [hoveredWid]);
+  const lastDemoRotation = useRef(0);
+  const selectedRef = useRef(selectedWid);
+  const branchRef = useRef(selectedBranch);
+  const selectBranchRef = useRef(onSelectBranch);
+  useEffect(() => { branchRef.current = selectedBranch; selectBranchRef.current = onSelectBranch; }, [selectedBranch, onSelectBranch]);
+  const anchorRef = useRef(onAnchor);
+  const revealRef = useRef(onReveal);
+  const colourSettledRef = useRef(onColourSettled);
+  const colourPending = useRef({ papers: false, branches: false });
+  useEffect(() => { colourSettledRef.current = onColourSettled; }, [onColourSettled]);
+  const reportColourSettled = useCallback(() => {
+    if (!colourPending.current.papers && !colourPending.current.branches) colourSettledRef.current?.();
+  }, []);
+  useEffect(() => { selectedRef.current = selectedWid; anchorRef.current = onAnchor; revealRef.current = onReveal; }, [selectedWid, onAnchor, onReveal]);
   const hostRef = useRef<HTMLDivElement>(null);
   const s3 = useRef<Scene3D | null>(null);
-  const onAnchorRef = useRef(onAnchor);
-  onAnchorRef.current = onAnchor;
   const papersRef = useRef<PersonPaper[]>([]);
   const onSelectRef = useRef(onSelect);
   const highlightsRef = useRef<PersonPaper[]>([]);
+  const colourRaf = useRef(0);
+  const trajectoryColour = useRef(colourByDomain);
   const growRaf = useRef(0); // the roots growing
   const modeRef = useRef(mode);
   const animRaf = useRef(0);
@@ -807,6 +840,55 @@ export default function PaperCube({
     host.appendChild(renderer.domElement);
     renderer.domElement.style.display = "block";
 
+    const svgNS = "http://www.w3.org/2000/svg";
+    const ruler = document.createElementNS(svgNS, "svg");
+    ruler.classList.add("paper-year-bounds");
+    ruler.setAttribute("aria-label", "Publication year range");
+    ruler.setAttribute("aria-hidden", "false");
+    const firstYear = document.createElementNS(svgNS, "text");
+    const lastYear = document.createElementNS(svgNS, "text");
+    for (const label of [firstYear, lastYear]) {
+      label.setAttribute("x", "24");
+      label.setAttribute("dy", ".35em");
+      ruler.appendChild(label);
+    }
+    firstYear.classList.add("paper-root-year");
+    firstYear.setAttribute("text-anchor", "middle");
+    host.appendChild(ruler);
+    const yearAnimations: Animation[] = [];
+    const introduceYears = (paperDuration: number) => {
+      ruler.setAttribute("aria-hidden", "false");
+      for (const [label, delay] of [[firstYear, 0], [lastYear, STAGGER]] as const) {
+        const holdUntil = paperDuration + .65 - delay;
+        const duration = holdUntil + .6;
+        const animation = label.animate([
+          { opacity:0, offset:0 },
+          { opacity:1, offset:.22/duration },
+          { opacity:1, offset:holdUntil/duration },
+          { opacity:label === firstYear ? 1 : 0, offset:1 },
+        ], { duration:duration*1000, delay:delay*1000, easing:"ease", fill:"both" });
+        yearAnimations.push(animation);
+      }
+      lastYear.removeAttribute("aria-hidden");
+      Promise.all(yearAnimations.map(a => a.finished)).then(() => lastYear.setAttribute("aria-hidden", "true")).catch(() => {});
+    };
+    const syncRuler = (sc: Scene3D) => {
+      ruler.style.display = sc.chromeSpace === "umap" ? "block" : "none";
+      if (sc.chromeSpace !== "umap") return;
+      const [lo, hi] = sc.years;
+      firstYear.textContent = String(lo);
+      lastYear.textContent = String(hi);
+      // Anchor the start year to the foot of the tree, keeping the type screen-sized and upright.
+      const root = new THREE.Vector3(0, 0, 0).project(sc.camera);
+      const rootX = (root.x + 1) * host.clientWidth / 2;
+      const rootY = (1 - root.y) * host.clientHeight / 2;
+      firstYear.setAttribute("x", String(Math.max(28, Math.min(host.clientWidth - 28, rootX))));
+      firstYear.setAttribute("y", String(Math.max(20, Math.min(host.clientHeight - 20, rootY + 26))));
+      lastYear.setAttribute("y", "40");
+      lastYear.style.visibility = hi === lo ? "hidden" : "visible";
+    };
+
+
     const scene = new THREE.Scene();
     scene.add(new THREE.AmbientLight(0xffffff, 1.6));
     const sun = new THREE.DirectionalLight(0xffffff, 2.4);
@@ -819,38 +901,57 @@ export default function PaperCube({
     controls.screenSpacePanning = true;
     controls.minDistance = 4;
     controls.maxDistance = 160;
-    controls.maxPolarAngle = Math.PI / 2 - 0.1; // never look up at the floor from below (stops just above the horizon)
-    // panning cannot carry the view below the floor or far off the model either, so the papers are never lost
-    controls.addEventListener("change", () => {
-      const t = controls.target;
-      t.set(Math.min(SIDE, Math.max(-SIDE, t.x)), Math.min(HEIGHT, Math.max(0, t.y)), Math.min(SIDE, Math.max(-SIDE, t.z)));
-    });
+    // Allow a modest look above/below the tree, with unrestricted rotation around it.
+    controls.minPolarAngle = THREE.MathUtils.degToRad(60);
+    controls.maxPolarAngle = THREE.MathUtils.degToRad(105);
 
     const chrome = new THREE.Group();
     const dots = new THREE.Group();
     const traj = new THREE.Group();
     scene.add(chrome, dots, traj);
 
-    // selection marker: a fine ink ring that always faces the camera
-    const ringCanvas = document.createElement("canvas");
-    ringCanvas.width = ringCanvas.height = 128;
-    const rctx = ringCanvas.getContext("2d")!;
-    rctx.beginPath();
-    rctx.arc(64, 64, 58, 0, Math.PI * 2);
-    rctx.lineWidth = 5;
-    rctx.strokeStyle = "#181816";
-    rctx.stroke();
-    const ringTex = new THREE.CanvasTexture(ringCanvas);
+    // Outline follows the same folded-paper silhouette as the selected icon.
+    const ringTex = paperTexture(true);
     const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: ringTex, depthTest: false, transparent: true }));
     halo.renderOrder = 9;
     scene.add(halo);
     halo.visible = false;
+    const hoverPops: { page: THREE.Sprite; glow: THREE.Sprite }[] = [];
+    const hoverEmphasis = new Map<number, { value: number; from: number; target: number; start: number }>();
+    const hoverGlowTexture = paperGlowTexture();
+    const growthPulses = new Map<number, number>();
+    let hoverPopRaf = 0;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
-    const hoverMat = new THREE.SpriteMaterial({ map: undefined, depthTest: false, transparent: true, alphaTest: 0.02 });
-    const hoverSprite = new THREE.Sprite(hoverMat);
-    hoverSprite.renderOrder = 8; // above the paper icons, below the selection ring and the labels
-    hoverSprite.visible = false;
-    scene.add(hoverSprite);
+    let hoveredBranch: BranchSelection | null = null;
+    const branchEnds = [halo.clone(), halo.clone()];
+    branchEnds.forEach(end => { end.visible = false; scene.add(end); });
+    const branchGlowMaterial = new THREE.MeshBasicMaterial({ color:"#a2e2e8", side:THREE.DoubleSide, depthTest:false, depthWrite:false });
+    const glowScale = { value:1 };
+    branchGlowMaterial.onBeforeCompile = shader => {
+      shader.uniforms.uK = glowScale;
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nattribute vec3 offset;\nuniform float uK;")
+        .replace("#include <begin_vertex>", "vec3 transformed = position + offset * uK * 2.2;");
+    };
+    const branchGlow = new THREE.Mesh(new THREE.BufferGeometry(), branchGlowMaterial);
+    branchGlow.renderOrder = 3;
+    branchGlow.frustumCulled = false;
+    const branchCoreMaterial = new THREE.MeshBasicMaterial({ color:"#157383", side:THREE.DoubleSide, depthTest:false, depthWrite:false });
+    branchCoreMaterial.onBeforeCompile = shader => {
+      shader.uniforms.uK = glowScale;
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nattribute vec3 offset;\nuniform float uK;")
+        .replace("#include <begin_vertex>", "vec3 transformed = position + offset * uK * 1.1;");
+    };
+    const branchCore = new THREE.Mesh(branchGlow.geometry, branchCoreMaterial);
+    branchCore.frustumCulled = false;
+    branchCore.renderOrder = 4;
+    branchCore.visible = false;
+    scene.add(branchCore);
+    branchGlow.visible = false;
+    scene.add(branchGlow);
+    let glowSource: THREE.BufferGeometry | null = null;
 
     let raf = 0;
     const render = () => {
@@ -865,60 +966,206 @@ export default function PaperCube({
     const setSpace = (sp: CubeSpace) => {
       faces = facesOf(sp);
     };
-    const hoverM = new THREE.Matrix4();
-    const hoverPos = new THREE.Vector3();
-    const hoverScl = new THREE.Vector3();
-    const hoverCol = new THREE.Color();
-    // put the hovered paper's twin on top of the icon it mirrors, bigger and fully opaque
-    const placeHover = (sc: Scene3D) => {
-      let mesh: THREE.InstancedMesh | null = null;
-      let i = -1;
-      if (sc.hoverWid != null) {
-        if (sc.nodes) {
-          i = highlightsRef.current.findIndex((p) => p.wid === sc.hoverWid);
-          if (i >= 0) mesh = sc.nodes;
-        }
-        if (!mesh && sc.points) {
-          i = papersRef.current.findIndex((p) => p.wid === sc.hoverWid);
-          if (i >= 0) mesh = sc.points;
-        }
-      }
-      if (!mesh || i < 0) {
-        sc.hover.visible = false;
-        return;
-      }
-      mesh.getMatrixAt(i, hoverM);
-      hoverM.decompose(hoverPos, new THREE.Quaternion(), hoverScl);
-      sc.hover.position.copy(hoverPos);
-      sc.hover.scale.set(hoverScl.x * HOVER_SCALE, hoverScl.y * HOVER_SCALE, 1);
-      const mat = sc.hover.material as THREE.SpriteMaterial;
-      mat.map = sc.paperTex;
-      if (mesh.instanceColor) {
-        mesh.getColorAt(i, hoverCol);
-        mat.color.copy(hoverCol);
-      } else {
-        mat.color.set(0xffffff);
-      }
-      mat.needsUpdate = true;
-      sc.hover.visible = true;
-    };
+    let fitRaf = 0;
+    let fitInwards = false;
+    let lastFitTime = performance.now();
+    const lastOrientation = camera.quaternion.clone();
     const syncView = () => {
       const sc = s3.current;
+      if (sc?.icons && host.clientWidth && host.clientHeight) {
+        const inverse = camera.quaternion.clone().invert();
+        const local = new THREE.Vector3();
+        const fitPoints: CameraFitPoint[] = [];
+        const addPoints = (icons: IconData, positions: Float32Array, sizes?: Float32Array) => {
+          for (let i = 0; i < icons.w.length; i++) {
+            local.fromArray(positions, 3 * i).sub(controls.target).applyQuaternion(inverse);
+            // Reserve space for a pop before it starts, so growth never changes the framing.
+            fitPoints.push({ x:local.x, y:local.y, z:local.z,
+              width:Math.max(icons.w[i], sizes?.[2*i] ?? 0) * 1.25,
+              height:Math.max(icons.h[i], sizes?.[2*i+1] ?? 0) * 1.25 });
+          }
+        };
+        addPoints(sc.icons, sc.icons.pos, sc.anim?.toSize);
+        if (sc.anim) addPoints(sc.icons, sc.anim.to, sc.anim.toSize);
+        if (sc.hIcons) addPoints(sc.hIcons, sc.hIcons.pos);
+        for (const y of [0, HEIGHT]) {
+          local.set(0, y, 0).sub(controls.target).applyQuaternion(inverse);
+          fitPoints.push({x:local.x, y:local.y, z:local.z, width:0, height:0});
+        }
+        const distance = cameraDistanceToFit(fitPoints, Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2),
+          camera.aspect, host.clientWidth, host.clientHeight, ICON_REF_SCALE, sc.dotsSpace === "umap" ? 80 : 24);
+        const offset = camera.position.clone().sub(controls.target);
+        if (offset.length() < distance) {
+          camera.position.copy(controls.target).add(offset.setLength(distance));
+          controls.maxDistance = Math.max(160, distance * 2);
+        } else if (fitInwards) {
+          // Recover space smoothly after orbiting back; outward fitting stays immediate
+          // so a fast drag cannot push a paper beyond the edge.
+          // With reduced motion the camera goes straight to where it fits.
+          const elapsed = reducedMotion.matches ? Infinity : Math.min(50, performance.now() - lastFitTime);
+          const remaining = offset.length() - distance;
+          const next = remaining < 0.01 ? distance : distance + remaining * Math.exp(-elapsed / 180);
+          camera.position.copy(controls.target).add(offset.setLength(next));
+          if (remaining < 0.01) fitInwards = false;
+          else if (!fitRaf) fitRaf = requestAnimationFrame(() => {
+            fitRaf = 0;
+            syncView();
+            render();
+          });
+        }
+        lastFitTime = performance.now();
+        camera.updateMatrixWorld();
+      }
+      if (sc) syncRuler(sc);
+      lastOrientation.copy(camera.quaternion);
       if (sc?.points && sc.icons) placeIcons(sc.points, sc.icons, camera, controls.target);
       if (sc?.nodes && sc.hIcons) placeIcons(sc.nodes, sc.hIcons, camera, controls.target);
-      if (sc) placeHover(sc);
-      if (sc && onAnchorRef.current) {
-        if (sc.halo.visible) {
-          camera.updateMatrixWorld(); // project() reads matrixWorldInverse, which is otherwise refreshed only at render time
-          const v = sc.halo.position.clone().project(camera);
-          const w = renderer.domElement.clientWidth;
-          const h = renderer.domElement.clientHeight;
-          onAnchorRef.current({ x: (v.x * 0.5 + 0.5) * w, y: (-v.y * 0.5 + 0.5) * h });
-        } else {
-          onAnchorRef.current(null);
+      if (sc) sc.rootK.value = zoomK(camera, controls.target);
+      hoverPops.forEach(({ page, glow }) => { page.visible = glow.visible = false; });
+      // Titles and chart years share one per-paper animation, including reversals.
+      const now = performance.now();
+      const activePapers = new Set(papersRef.current.filter(paper =>
+        paper.wid === hoveredWidRef.current || paper.year === hoveredYearRef.current
+      ).map(paper => paper.wid));
+      // A reached trajectory node briefly shares the hover state. Hover takes
+      // precedence naturally: expiry cannot shrink a paper still being explored.
+      growthPulses.forEach((until, wid) => {
+        if (now < until && !reducedMotion.matches) activePapers.add(wid);
+        else growthPulses.delete(wid);
+      });
+      activePapers.forEach(wid => {
+        if (!hoverEmphasis.has(wid)) hoverEmphasis.set(wid, { value: 0, from: 0, target: 0, start: now });
+      });
+      hoverEmphasis.forEach((state, wid) => {
+        const target = activePapers.has(wid) ? 1 : 0;
+        if (target !== state.target) {
+          state.from = state.value;
+          state.target = target;
+          state.start = now;
+        }
+      });
+      let popRunning = growthPulses.size > 0;
+      hoverEmphasis.forEach((state, wid) => {
+        const t = reducedMotion.matches ? 1 : Math.min(1, (now - state.start) / (state.target ? 320 : 220));
+        // A small overshoot makes the arrival readable without repeated pulsing.
+        const ease = state.target
+          ? 1 + 1.7 * (t - 1) ** 3 + 0.7 * (t - 1) ** 2
+          : 1 - (1 - t) ** 3;
+        state.value = state.from + (state.target - state.from) * ease;
+        if (t < 1) popRunning = true;
+        else if (!state.target) hoverEmphasis.delete(wid);
+      });
+      if (sc) {
+        let count = 0;
+        papersRef.current.forEach((paper, paperIndex) => {
+          const emphasis = hoverEmphasis.get(paper.wid)?.value ?? 0;
+          if (emphasis <= 0) return;
+          const trajectory = modeRef.current === "trajectory";
+          const hi = trajectory ? highlightsRef.current.findIndex(p => p.wid === paper.wid) : -1;
+          const mesh = hi >= 0 ? sc.nodes : sc.points;
+          if (!mesh) return;
+          let pop = hoverPops[count];
+          if (!pop) {
+            const page = new THREE.Sprite(new THREE.SpriteMaterial({
+              map: sc.paperTex, depthTest: false, depthWrite: false, transparent: true,
+            }));
+            const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+              map: hoverGlowTexture, depthTest: false, depthWrite: false, transparent: true,
+            }));
+            pop = { page, glow };
+            scene.add(glow, page);
+            hoverPops.push(pop);
+          }
+          count++;
+          const index = hi >= 0 ? hi : paperIndex;
+          const matrix = new THREE.Matrix4();
+          mesh.getMatrixAt(index, matrix);
+          matrix.decompose(pop.page.position, new THREE.Quaternion(), pop.page.scale);
+          // All active papers reach 2.2× their normal size, even the small
+          // background papers in trajectory mode. Their centres stay fixed.
+          const base = trajectory ? (hi >= 0 ? HIGHLIGHT_SCALE : GHOST_SCALE) : 1;
+          const scale = 1 + (2.2 / base - 1) * emphasis;
+          pop.page.scale.x *= scale;
+          pop.page.scale.y *= scale;
+          mesh.getColorAt(index, pop.page.material.color);
+          pop.page.material.opacity = Math.min(1, emphasis);
+          pop.glow.position.copy(pop.page.position);
+          pop.glow.scale.copy(pop.page.scale).multiplyScalar(2);
+          pop.glow.material.opacity = Math.min(1, emphasis);
+          pop.page.visible = pop.glow.visible = true;
+        });
+        // Paint each glow/page pair back-to-front. A nearer opaque page covers
+        // both the page and glow behind it; outlines never cut through a neighbour.
+        const depth = (page: THREE.Sprite) => page.position.clone().project(camera).z;
+        hoverPops.filter(pop => pop.page.visible)
+          .sort((a, b) => depth(b.page) - depth(a.page))
+          .forEach((pop, rank) => {
+            pop.glow.renderOrder = 10 + rank * 2;
+            pop.page.renderOrder = 11 + rank * 2;
+          });
+      }
+      if (popRunning && !hoverPopRaf) hoverPopRaf = requestAnimationFrame(() => {
+        hoverPopRaf = 0;
+        syncView();
+        render();
+      });
+      if (sc) {
+        const trajectory = modeRef.current === "trajectory";
+        const highlightIndex = trajectory ? highlightsRef.current.findIndex(p => p.wid === selectedRef.current) : -1;
+        const mesh = highlightIndex >= 0 ? sc.nodes : sc.points;
+        const i = highlightIndex >= 0 ? highlightIndex : papersRef.current.findIndex(p => p.wid === selectedRef.current);
+        sc.halo.visible = false;
+        if (mesh && i >= 0) {
+          const matrix = new THREE.Matrix4();
+          mesh.getMatrixAt(i, matrix);
+          const pos = new THREE.Vector3();
+          const scale = new THREE.Vector3();
+          matrix.decompose(pos, new THREE.Quaternion(), scale);
+          sc.halo.position.copy(pos);
+          sc.halo.scale.set(scale.x, scale.y, 1);
+          const projected = pos.clone().project(camera);
+          const shown = projected.z >= -1 && projected.z <= 1 && Math.abs(projected.x) <= 1 && Math.abs(projected.y) <= 1;
+          sc.halo.visible = shown;
+          const edge = pos.clone().add(new THREE.Vector3(scale.x / 2, 0, 0).applyQuaternion(camera.quaternion)).project(camera);
+          anchorRef.current(shown ? { x:(projected.x+1)*host.clientWidth/2, y:(1-projected.y)*host.clientHeight/2, radius:Math.abs(edge.x-projected.x)*host.clientWidth/2, width:host.clientWidth, height:host.clientHeight } : null);
+        } else if (trajectory && branchRef.current) {
+          const projected = new THREE.Vector3(...branchRef.current.point).project(camera);
+          const shown = Math.abs(projected.x) <= 1 && Math.abs(projected.y) <= 1 && Math.abs(projected.z) <= 1;
+          anchorRef.current(shown ? { x:(projected.x+1)*host.clientWidth/2, y:(1-projected.y)*host.clientHeight/2,
+            radius:5, width:host.clientWidth, height:host.clientHeight } : null);
+        } else anchorRef.current(null);
+      }
+      branchGlow.visible = false;
+      branchCore.visible = false;
+      branchEnds.forEach(end => { end.visible = false; });
+      const activeBranch = branchRef.current ?? hoveredBranch;
+      if (sc && modeRef.current === "trajectory" && activeBranch && sc.nodes) {
+        const tube = sc.traj.children.find(child => {
+          const edge = child.userData.branch as BranchSelection | undefined;
+          return edge?.from.wid === activeBranch.from.wid && edge?.to.wid === activeBranch.to.wid;
+        }) as THREE.Mesh | undefined;
+        if (tube) {
+          if (glowSource !== tube.geometry) {
+            branchGlow.geometry.dispose();
+            branchGlow.geometry = tube.geometry.clone();
+            branchCore.geometry = branchGlow.geometry;
+            glowSource = tube.geometry;
+          }
+          branchGlow.geometry.setDrawRange(tube.geometry.drawRange.start, tube.geometry.drawRange.count);
+          glowScale.value = sc.rootK.value;
+          branchGlow.visible = true;
+          branchCore.visible = true;
+          [activeBranch.from.wid, activeBranch.to.wid].forEach((wid, endIndex) => {
+            const i = highlightsRef.current.findIndex(p => p.wid === wid);
+            if (i < 0) return;
+            const matrix = new THREE.Matrix4();
+            sc.nodes!.getMatrixAt(i, matrix);
+            const end = branchEnds[endIndex];
+            matrix.decompose(end.position, new THREE.Quaternion(), end.scale);
+            end.visible = true;
+          });
         }
       }
-      if (sc) sc.rootK.value = zoomK(camera, controls.target);
       const dx = camera.position.x - controls.target.x;
       const dy = camera.position.y - controls.target.y;
       const dz = camera.position.z - controls.target.z;
@@ -936,23 +1183,32 @@ export default function PaperCube({
       }
     };
     controls.addEventListener("change", () => {
+      if (lastOrientation.angleTo(camera.quaternion) > 0.000001) fitInwards = true;
       syncView();
       render();
     });
     controls.addEventListener("start", () => {
       cancelAnimationFrame(animRaf.current);
+      cancelAnimationFrame(fitRaf);
+      cancelAnimationFrame(hoverPopRaf);
+      fitRaf = 0;
+      fitInwards = false;
+      lastFitTime = performance.now();
     });
 
     const resize = () => {
       const w = host.clientWidth;
       const h = host.clientHeight;
       if (!w || !h) return;
+      // In the stacked layout, wheel gestures scroll the sheet through the canvas too.
+      controls.enableZoom = wheelZoom && window.matchMedia("(min-width: 901px)").matches;
       renderer.setSize(w, h, false);
       renderer.domElement.style.width = `${w}px`;
       renderer.domElement.style.height = `${h}px`;
       camera.aspect = w / h;
       camera.clearViewOffset();
       camera.updateProjectionMatrix();
+      syncView();
       render();
     };
     const ro = new ResizeObserver(resize);
@@ -964,43 +1220,120 @@ export default function PaperCube({
       const r = renderer.domElement.getBoundingClientRect();
       return new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     };
+    const pickBranch = (e: PointerEvent): BranchSelection | null => {
+      const sc = s3.current;
+      if (!sc || modeRef.current !== "trajectory") return null;
+      const rect = renderer.domElement.getBoundingClientRect();
+      const mouse = new THREE.Vector2(e.clientX - rect.left, e.clientY - rect.top);
+      let closest = 9;
+      let result: BranchSelection | null = null;
+      for (const child of sc.traj.children) {
+        const branch = child.userData.branch as Omit<BranchSelection, "point"> | undefined;
+        const samples = child.userData.samples as THREE.Vector3[] | undefined;
+        if (!branch || !samples) continue;
+        const mesh = child as THREE.Mesh;
+        // Only the already-grown portion is interactive. The rendered tubes are shader-offset,
+        // so pick their projected centre lines rather than their degenerate CPU triangles.
+        const segments = Math.min(samples.length - 1, Math.floor(mesh.geometry.drawRange.count / (TUBE_SIDES * 6)));
+        for (let i = 0; i < segments; i++) {
+          const a = samples[i].clone().project(camera), b = samples[i+1].clone().project(camera);
+          if (Math.abs(a.z) > 1 || Math.abs(b.z) > 1) continue;
+          const start = new THREE.Vector2((a.x+1)*rect.width/2, (1-a.y)*rect.height/2);
+          const end = new THREE.Vector2((b.x+1)*rect.width/2, (1-b.y)*rect.height/2);
+          const delta = end.sub(start);
+          const t = THREE.MathUtils.clamp(mouse.clone().sub(start).dot(delta) / (delta.lengthSq() || 1), 0, 1);
+          const distance = start.addScaledVector(delta,t).distanceTo(mouse);
+          if (distance < closest) {
+            closest = distance;
+            const point = samples[i].clone().lerp(samples[i+1],t);
+            result = { ...branch, point:[point.x, point.y, point.z] };
+          }
+        }
+      }
+      return result;
+    };
+    const pickPaper = (e: PointerEvent): number | null => {
+      const sc = s3.current;
+      if (!sc) return null;
+      ray.setFromCamera(ndc(e), camera);
+      // Prefer the larger trajectory highlights, then allow all context papers too.
+      if (modeRef.current === "trajectory" && sc.nodes) {
+        const idx = ray.intersectObject(sc.nodes, false)[0]?.instanceId;
+        if (idx != null) return highlightsRef.current[idx]?.wid ?? null;
+      }
+      if (sc.points) {
+        const idx = ray.intersectObject(sc.points, false)[0]?.instanceId;
+        if (idx != null) return papersRef.current[idx]?.wid ?? null;
+      }
+      return null;
+    };
     let down: [number, number] | null = null;
+    let dismissOnDrag = false;
     const onDown = (e: PointerEvent) => {
       down = [e.clientX, e.clientY];
+      dismissOnDrag = true;
+      hoveredBranch = null;
+      syncView();
+      render();
     };
     const onUp = (e: PointerEvent) => {
       if (!down) return;
       const moved = Math.hypot(e.clientX - down[0], e.clientY - down[1]);
       down = null;
       if (moved > 4) return;
-      const trajectoryMode = modeRef.current === "trajectory";
-      const mesh = trajectoryMode ? s3.current?.nodes : s3.current?.points;
-      if (!mesh) return;
-      ray.setFromCamera(ndc(e), camera);
-      const idx = ray.intersectObject(mesh, false)[0]?.instanceId;
-      const list = trajectoryMode ? highlightsRef.current : papersRef.current;
-      onSelectRef.current(idx != null ? (list[idx]?.wid ?? null) : null);
+      const wid = pickPaper(e);
+      if (wid !== null) onSelectRef.current(wid);
+      else {
+        const branch = pickBranch(e);
+        if (branch) selectBranchRef.current(branch);
+        else onSelectRef.current(null);
+      }
     };
     const onMove = (e: PointerEvent) => {
-      if (down) return;
-      const mesh = modeRef.current === "trajectory" ? s3.current?.nodes : s3.current?.points;
-      if (!mesh) return;
-      ray.setFromCamera(ndc(e), camera);
-      renderer.domElement.style.cursor = ray.intersectObject(mesh, false).length ? "pointer" : "grab";
+      if (down) {
+        if (dismissOnDrag && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) {
+          dismissOnDrag = false;
+          hoveredBranch = null;
+          onSelectRef.current(null);
+          selectBranchRef.current(null);
+        }
+        return;
+      }
+      const paper = pickPaper(e);
+      hoveredBranch = paper === null ? pickBranch(e) : null;
+      renderer.domElement.style.cursor = paper !== null || hoveredBranch ? "pointer" : "grab";
+      syncView();
+      render();
+    };
+    const onLeave = () => {
+      hoveredBranch = null;
+      syncView();
+      render();
     };
     const el = renderer.domElement;
     el.style.cursor = "grab";
     el.addEventListener("pointerdown", onDown);
     el.addEventListener("pointerup", onUp);
     el.addEventListener("pointermove", onMove);
+    el.addEventListener("pointerleave", onLeave);
 
     const ramp = toonRamp();
     const paperTex = paperTexture();
     s3.current = {
-      renderer, scene, camera, controls, chrome, dots, ramp, paperTex, icons: null, points: null, nodes: null, traj, halo, hover: hoverSprite, hoverWid: null,
-      render, syncView, setSpace,
+      renderer, scene, camera, controls, chrome, ground: null, dots, ramp, paperTex, icons: null, points: null, nodes: null, traj, halo,
+      render, syncView, setSpace, introduceYears,
+      pulsePaper: wid => {
+        if (!reducedMotion.matches) growthPulses.set(wid, performance.now() + 320);
+      },
+      clearGrowthPulses: () => {
+        growthPulses.forEach((_, wid) => {
+          const paper = papersRef.current.find(p => p.wid === wid);
+          if (wid !== hoveredWidRef.current && paper?.year !== hoveredYearRef.current) hoverEmphasis.delete(wid);
+        });
+        growthPulses.clear();
+      },
       chromeSpace: "triangle", chromeAlpha: 1, dotsSpace: "triangle", posByWid: new Map(), introDone: false,
-      years: [0, 1], anim: null, hIcons: null, rootK: { value: 1 }, growth: null, regrow: null, trajMode: "papers",
+      years: [0, 1], anim: null, hIcons: null, rootK: { value: 1 }, growth: null, regrow: null, trajMode: "papers", appearanceKey: "",
     };
     resize();
     return () => {
@@ -1008,19 +1341,26 @@ export default function PaperCube({
       el.removeEventListener("pointerdown", onDown);
       el.removeEventListener("pointerup", onUp);
       el.removeEventListener("pointermove", onMove);
+      el.removeEventListener("pointerleave", onLeave);
       controls.dispose();
       cancelAnimationFrame(raf);
+      cancelAnimationFrame(fitRaf);
+      cancelAnimationFrame(hoverPopRaf);
       cancelAnimationFrame(animRaf.current);
       cancelAnimationFrame(dotsRaf.current);
       cancelAnimationFrame(growRaf.current);
+      cancelAnimationFrame(colourRaf.current);
       disposeObject(scene);
+      hoverGlowTexture.dispose();
       ramp.dispose();
       paperTex.dispose();
       renderer.dispose();
       host.removeChild(el);
+      yearAnimations.forEach(animation => animation.cancel());
+      ruler.remove();
       s3.current = null;
     };
-  }, []);
+  }, [wheelZoom]);
 
   // ---- camera presets (animated; spherical interpolation so the camera never cuts through the prism)
   useEffect(() => {
@@ -1028,20 +1368,19 @@ export default function PaperCube({
     if (!s) return;
     const goal = HOME;
     const { camera, controls } = s;
-    const fit = fitView(papers, space, frame, camera.aspect, goal.fov);
     const duration = view.n === 0 ? 0 : 700;
     const t0 = performance.now();
     const startTarget = controls.target.clone();
     const startFov = camera.fov;
     const from = new THREE.Spherical().setFromVector3(camera.position.clone().sub(startTarget));
-    const to = new THREE.Spherical().setFromVector3(fit.offset);
+    const to = new THREE.Spherical().setFromVector3(goal.offset);
     let dTheta = to.theta - from.theta;
     dTheta = ((((dTheta + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI;
     cancelAnimationFrame(animRaf.current);
     const step = (now: number) => {
       const k = duration === 0 ? 1 : Math.min(1, (now - t0) / duration);
       const e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
-      controls.target.lerpVectors(startTarget, fit.target, e);
+      controls.target.lerpVectors(startTarget, TARGET, e);
       const sph = new THREE.Spherical(
         from.radius + (to.radius - from.radius) * e,
         from.phi + (to.phi - from.phi) * e,
@@ -1056,7 +1395,24 @@ export default function PaperCube({
       if (k < 1) animRaf.current = requestAnimationFrame(step);
     };
     step(t0);
-  }, [view]); // eslint-disable-line react-hooks/exhaustive-deps -- refit only on request (the explorer bumps `view` when the papers or the window change)
+  }, [view]);
+
+  useEffect(() => {
+    const s = s3.current;
+    if (demoRotation === null) {
+      // User input cancels the demonstration at the current angle, without snapping back.
+      lastDemoRotation.current = 0;
+      return;
+    }
+    if (!s) return;
+    const offset = new THREE.Spherical().setFromVector3(s.camera.position.clone().sub(s.controls.target));
+    offset.theta += demoRotation - lastDemoRotation.current;
+    lastDemoRotation.current = demoRotation;
+    s.camera.position.setFromSpherical(offset).add(s.controls.target);
+    s.controls.update();
+    s.syncView();
+    s.render();
+  }, [demoRotation]);
 
   // ---- axes / frame: rebuilt when the year range changes (space switches are driven by the papers effect) ----
   useEffect(() => {
@@ -1072,11 +1428,16 @@ export default function PaperCube({
   useEffect(() => {
     const s = s3.current;
     if (!s) return;
+    const previous = new Map<number, {w:number; h:number; colour:number[]}>();
+    const previousPapers = papersRef.current;
+    if (s.icons && s.points?.instanceColor) previousPapers.forEach((p, i) => previous.set(p.wid, {w:s.icons!.w[i], h:s.icons!.h[i], colour:Array.from(s.points!.instanceColor!.array.slice(3*i,3*i+3))}));
     papersRef.current = papers;
     // A new build supersedes a running animation: settle the axes and the trajectory first.
     cancelAnimationFrame(dotsRaf.current);
+    colourPending.current.papers = false;
     if (s.anim) {
       s.anim = null;
+      s.ground?.scale.set(1, 1, 1);
       s.chromeAlpha = 1;
       applyChromeAlpha(s);
       s.traj.visible = true;
@@ -1108,6 +1469,14 @@ export default function PaperCube({
         }),
         papers.length,
       );
+      // soft contact shadows on the floor, to read depth at a glance (Domains only)
+      const shadow = new THREE.InstancedMesh(
+        new THREE.CircleGeometry(1, 20).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({ color: INK, transparent: true, opacity: 0.07, depthWrite: false }),
+        papers.length,
+      );
+      shadow.renderOrder = -1;
+      const wantShadow = !ghosting && space !== "umap";
 
       let vmax = 0;
       for (const p of papers) vmax = Math.max(vmax, sizeValue(p, sizeBy));
@@ -1117,6 +1486,7 @@ export default function PaperCube({
         h: new Float32Array(papers.length),
         k: new Float32Array(papers.length).fill(1),
       };
+      const m4 = new THREE.Matrix4();
       const col = new THREE.Color();
       papers.forEach((p, i) => {
         const [x, y, z] = paperPoint(space, p, frame, yearMin, yearMax);
@@ -1126,33 +1496,47 @@ export default function PaperCube({
         s.posByWid.set(p.wid, [x, y, z]);
         icons.h[i] = r * ICON_HEIGHT;
         icons.w[i] = r * ICON_HEIGHT * ICON_ASPECT;
-        if (colorByDomain) {
-          col.setRGB(
-            cA.r * p.sensing + cB.r * p.communication + cC.r * p.computing,
-            cA.g * p.sensing + cB.g * p.communication + cC.g * p.computing,
-            cA.b * p.sensing + cB.b * p.communication + cC.b * p.computing,
-          );
-          col.lerp(PAPER_GREY, 1 - PAPER_TINT);
-        } else {
-          col.copy(PAPER_GREY);
-        }
-        front.setColorAt(i, col);
+        m4.makeScale(r * 1.1, 1, r * 1.1).setPosition(x, 0.015, z);
+        shadow.setMatrixAt(i, m4);
+        col.setRGB(
+          cA.r * p.sensing + cB.r * p.communication + cC.r * p.computing,
+          cA.g * p.sensing + cB.g * p.communication + cC.g * p.computing,
+          cA.b * p.sensing + cB.b * p.communication + cC.b * p.computing,
+        );
+        front.setColorAt(i, colourByDomain ? col : new THREE.Color("#82a2a8"));
       });
+      shadow.instanceMatrix.needsUpdate = true;
       if (front.instanceColor) front.instanceColor.needsUpdate = true;
 
       // First appearance: grow in, oldest first. Space switch: glide from the old layout, oldest first.
       const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-      const kind = reduce ? null : !s.introDone ? "intro" : space !== s.dotsSpace ? "morph" : null;
+      const appearanceKey = `${sizeBy}:${colourByDomain}`;
+      const kind = reduce ? null : !s.introDone ? "intro" : space !== s.dotsSpace ? "morph" : appearanceKey !== s.appearanceKey ? "appearance" : null;
+      const colourChanged = kind === "appearance" && s.appearanceKey.split(":")[1] !== String(colourByDomain);
+      const duration = colourChanged ? COLOUR_POP : PAPER_DUR;
+      const stagger = colourChanged ? (colourByDomain ? COLOUR_SWEEP : 0) : STAGGER;
+      s.appearanceKey = appearanceKey;
       s.introDone = true;
       if (kind) {
         const n = papers.length;
         const to = icons.pos.slice();
         const from = to.slice();
         const popIn = new Uint8Array(n);
+        const toSize = new Float32Array(n*2);
+        const fromSize = new Float32Array(n*2);
+        const toColour = new Float32Array(front.instanceColor!.array);
+        const fromColour = toColour.slice();
+        papers.forEach((p, i) => {
+          const prev = previous.get(p.wid);
+          toSize.set([icons.w[i],icons.h[i]], 2*i);
+          fromSize.set(prev ? [prev.w,prev.h] : [icons.w[i],icons.h[i]], 2*i);
+          if (kind === "appearance" && prev) fromColour.set(prev.colour, 3*i);
+          if (kind === "intro") fromColour.set([PAPER_GREY.r,PAPER_GREY.g,PAPER_GREY.b], 3*i);
+        });
         const delay = new Float32Array(n);
         let maxDelay = 0;
         for (let i = 0; i < n; i++) {
-          delay[i] = (to[3 * i + 1] / HEIGHT) * STAGGER;
+          delay[i] = colourChanged && colourByDomain ? colourDelay(to[3 * i + 1]) : unit(to[3 * i + 1] / HEIGHT) * stagger;
           maxDelay = Math.max(maxDelay, delay[i]);
         }
         if (kind === "morph") {
@@ -1164,7 +1548,11 @@ export default function PaperCube({
           icons.pos.set(from);
         }
         for (let i = 0; i < n; i++) icons.k[i] = kind === "intro" || popIn[i] ? 0 : 1;
-        anim = { kind, t0: performance.now(), from, to, popIn, delay, tPapers: maxDelay + PAPER_DUR, space, swapped: false };
+        front.instanceColor!.array.set(fromColour);
+        front.instanceColor!.needsUpdate = true;
+        anim = { kind, duration, colourWave: colourChanged, pop: colourChanged ? (colourByDomain ? 0.32 : 0) : 0.12, fromSize, toSize, fromColour, toColour, t0: performance.now(), from, to, popIn, delay, tPapers: maxDelay + duration, space, swapped: false, shadow: wantShadow ? shadow : null };
+      } else if (wantShadow) {
+        s.dots.add(shadow);
       }
       placeIcons(front, icons, s.camera, s.controls.target);
       s.dots.add(front);
@@ -1174,15 +1562,22 @@ export default function PaperCube({
     s.dotsSpace = space;
 
     if (anim) {
+      colourPending.current.papers = true;
       s.anim = anim;
+      if (anim.kind === "intro") { s.chromeAlpha = 0; s.ground?.scale.set(0, 1, 0); applyChromeAlpha(s); s.introduceYears(anim.tPapers); }
       if (anim.kind === "morph") s.traj.visible = false; // the year path reappears once everything has landed
       else if (s.chromeSpace !== space) buildChrome(s, space, yearMin, yearMax);
       const loop = (now: number) => {
         if (s3.current !== s || !s.anim) return;
         const running = stepAnim(s, now);
+        if (anim.kind === "intro") {
+          const progress = unit((now - anim.t0) / (STAGGER * 1000));
+          revealRef.current(Math.floor(yearMin + (yearMax-yearMin)*progress), !running);
+        }
         s.syncView();
         s.render();
         if (running) dotsRaf.current = requestAnimationFrame(loop);
+        else { colourPending.current.papers = false; reportColourSettled(); }
       };
       dotsRaf.current = requestAnimationFrame(loop);
     } else if (s.chromeSpace !== space) {
@@ -1190,14 +1585,34 @@ export default function PaperCube({
     }
     s.syncView();
     s.render();
-  }, [papers, yearMin, yearMax, sizeBy, mode, ghost, space, frame, colorByDomain]);
+    if (!anim) revealRef.current(yearMax, true);
+  }, [papers, yearMin, yearMax, sizeBy, mode, ghost, space, frame, colourByDomain, reportColourSettled]);
 
   // ---- trajectory: roots that grow up the axis through the person's highlight papers ----
   useEffect(() => {
     const s = s3.current;
     if (!s) return;
+    // Keep the displayed colours, including an interrupted wave, before replacing the meshes.
+    const previousColours = new Map<number, THREE.Color>();
+    if (s.nodes?.instanceColor) highlightsRef.current.forEach((p, i) => {
+      const colour = new THREE.Color();
+      s.nodes!.getColorAt(i, colour);
+      previousColours.set(p.wid, colour);
+    });
+    const previousBranches = new Map<number, Float32Array>();
+    for (const child of s.traj.children) {
+      const mesh = child as THREE.Mesh;
+      if (typeof child.userData.paperWid === "number") {
+        previousBranches.set(child.userData.paperWid, new Float32Array(mesh.geometry.getAttribute("color").array));
+      }
+    }
+    const colourChanged = trajectoryColour.current !== colourByDomain;
+    trajectoryColour.current = colourByDomain;
     highlightsRef.current = highlights;
+    cancelAnimationFrame(colourRaf.current);
+    colourPending.current.branches = false;
     cancelAnimationFrame(growRaf.current);
+    s.clearGrowthPulses();
     s.growth = null;
     s.regrow = null;
     for (const child of [...s.traj.children]) {
@@ -1236,46 +1651,47 @@ export default function PaperCube({
         icons.pos.set(pts[i], 3 * i);
         icons.h[i] = r * ICON_HEIGHT;
         icons.w[i] = r * ICON_HEIGHT * ICON_ASPECT;
-        if (colorByDomain) {
-          col.setRGB(
-            cA.r * p.sensing + cB.r * p.communication + cC.r * p.computing,
-            cA.g * p.sensing + cB.g * p.communication + cC.g * p.computing,
-            cA.b * p.sensing + cB.b * p.communication + cC.b * p.computing,
-          );
-          edgeCols.push(col.clone().lerp(ink, 0.3)); // the line wears the colour of the papers it runs between
-          front.setColorAt(i, col.lerp(PAPER_GREY, 1 - HIGHLIGHT_TINT));
-        } else {
-          col.copy(PAPER_GREY);
-          edgeCols.push(col.clone().lerp(ink, 0.55)); // a plain, darker grey line so it still reads on the pale ground
-          front.setColorAt(i, col);
-        }
+        col.setRGB(
+          cA.r * p.sensing + cB.r * p.communication + cC.r * p.computing,
+          cA.g * p.sensing + cB.g * p.communication + cC.g * p.computing,
+          cA.b * p.sensing + cB.b * p.communication + cC.b * p.computing,
+        );
+        if (!colourByDomain) col.set("#528591");
+        edgeCols.push(col.clone().lerp(ink, 0.3)); // a branch wears the colour of the paper it ends on
+        front.setColorAt(i, colourByDomain ? col : col.lerp(PAPER_GREY, 0.2));
       });
       if (front.instanceColor) front.instanceColor.needsUpdate = true;
 
-      // the trajectory: ONE smooth curve climbing the time axis through each year's highlight paper. A
-      // centripetal Catmull-Rom spline passes exactly through the papers without looping or overshooting
-      // between them. The line has a constant thickness and blends the colours of the papers it runs between.
+      // Annual highlights form one chronological path, independent of topic proximity.
+      // Its vertical tangents meet smoothly at each paper; every segment has equal thickness.
       const mat = rootMaterial(s.ramp, s.rootK);
       const edges: Growth["edges"] = [];
-      if (n >= 2) {
-        const curve = new THREE.CatmullRomCurve3(
-          pts.map((q) => new THREE.Vector3(...q)),
-          false,
-          "centripetal",
+      const colourBranches: { geo: THREE.BufferGeometry; from: Float32Array; to: Float32Array }[] = [];
+      for (let i = 1; i < n; i++) {
+        const from = new THREE.Vector3(...pts[i - 1]);
+        const to = new THREE.Vector3(...pts[i]);
+        const dy = to.y - from.y;
+        const curve = new THREE.CubicBezierCurve3(
+          from,
+          from.clone().add(new THREE.Vector3(0, 0.55 * dy, 0)),
+          to.clone().sub(new THREE.Vector3(0, 0.45 * dy, 0)),
+          to,
         );
-        const steps = (n - 1) * TRAJ_STEPS;
-        const samples: SplineSample[] = Array.from({ length: steps + 1 }, (_, k) => {
-          const f = (k / steps) * (n - 1);
-          const seg = Math.min(n - 2, Math.floor(f));
-          return { p: curve.getPoint(k / steps), seg, u: f - seg };
-        });
-        const blend = new THREE.Color();
-        const tube = tubeAlong(samples, () => TRAJ_RADIUS, (sm) => blend.copy(edgeCols[sm.seg]).lerp(edgeCols[sm.seg + 1], sm.u), mat);
+        const samples: SplineSample[] = Array.from({ length: ROOT_STEPS + 1 }, (_, k) => ({
+          p: curve.getPoint(k / ROOT_STEPS),
+          seg: 0,
+          u: k / ROOT_STEPS,
+        }));
+        const tube = tubeAlong(samples, () => YEARLY_PATH_RADIUS, () => edgeCols[i], mat);
+        tube.userData.paperWid = highlights[i].wid;
+        tube.userData.branch = { from:highlights[i - 1], to:highlights[i] };
+        tube.userData.samples = samples.map(sample => sample.p);
+        const targetColours = new Float32Array(tube.geometry.getAttribute("color").array);
+        const oldColours = previousBranches.get(highlights[i].wid);
+        colourBranches.push({ geo: tube.geometry, from: oldColours?.length === targetColours.length ? oldColours : targetColours, to: targetColours });
         tube.frustumCulled = false; // its bounds are the centre line, not the surface
         s.traj.add(tube);
-        const yLo = pts[0][1];
-        const yHi = pts[n - 1][1];
-        edges.push({ geo: tube.geometry, segs: steps, yp: yLo, dy: Math.max(yHi - yLo, 0.5) });
+        edges.push({ geo: tube.geometry, segs: ROOT_STEPS, yp: from.y, dy });
       }
 
       placeIcons(front, icons, s.camera, s.controls.target);
@@ -1286,7 +1702,8 @@ export default function PaperCube({
       const ys = Float32Array.from(pts, (q) => q[1]);
       const startGrowth = () => {
         cancelAnimationFrame(growRaf.current);
-        s.growth = { t0: performance.now(), edges, ys };
+        s.clearGrowthPulses();
+        s.growth = { t0: performance.now(), edges, ys, wids: highlights.map(p => p.wid), arrived: new Set() };
         setGrowth(s, -1); // nothing yet: the roots start from the first paper
         s.syncView();
         s.render();
@@ -1303,43 +1720,66 @@ export default function PaperCube({
       const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
       // Grow when the mode is entered; after a space switch the morph hands over via `regrow`.
       if (entering && !reduce && s.anim?.kind !== "morph") startGrowth();
+      else if (colourChanged && !reduce && previousColours.size) {
+        colourPending.current.branches = true;
+        const toColours = new Float32Array(front.instanceColor!.array);
+        const fromColours = toColours.slice();
+        highlights.forEach((p, i) => previousColours.get(p.wid)?.toArray(fromColours, 3 * i));
+        const started = performance.now();
+        const progressAt = (y: number, elapsed: number) => unit(
+          (elapsed - (colourByDomain ? colourDelay(y) : 0)) / COLOUR_POP,
+        );
+        const loop = (now: number) => {
+          if (s3.current !== s || s.nodes !== front) return;
+          const elapsed = (now - started) / 1000;
+          for (let i = 0; i < n; i++) {
+            const progress = progressAt(pts[i][1], elapsed);
+            const blend = colourBlend(progress);
+            icons.k[i] = 1 + (colourByDomain ? colourPop(progress) * 0.32 : 0);
+            for (let c = 0; c < 3; c++) {
+              const j = 3 * i + c;
+              front.instanceColor!.array[j] = fromColours[j] + (toColours[j] - fromColours[j]) * blend;
+            }
+          }
+          front.instanceColor!.needsUpdate = true;
+          // The same wave travels along each branch, rather than recolouring a whole root at once.
+          for (const branch of colourBranches) {
+            const colours = branch.geo.getAttribute("color");
+            const positions = branch.geo.getAttribute("position");
+            for (let i = 0; i < colours.count; i++) {
+              const blend = colourBlend(progressAt(positions.getY(i), elapsed));
+              for (let c = 0; c < 3; c++) {
+                const j = 3 * i + c;
+                colours.array[j] = branch.from[j] + (branch.to[j] - branch.from[j]) * blend;
+              }
+            }
+            colours.needsUpdate = true;
+          }
+          s.syncView();
+          s.render();
+          if (elapsed < (colourByDomain ? COLOUR_SWEEP : 0) + COLOUR_POP) colourRaf.current = requestAnimationFrame(loop);
+          else { colourPending.current.branches = false; reportColourSettled(); }
+        };
+        loop(started); // paint the old colours immediately; no one-frame flash of the target
+      }
     }
     s.syncView();
     s.render();
-  }, [highlights, mode, sizeBy, yearMin, yearMax, space, frame, colorByDomain]);
+  }, [highlights, mode, sizeBy, yearMin, yearMax, space, frame, colourByDomain, reportColourSettled]);
+
+  // Also settle immediate/reduced-motion updates after both mesh effects have run.
+  useEffect(() => {
+    const id = requestAnimationFrame(reportColourSettled);
+    return () => cancelAnimationFrame(id);
+  }, [papers, highlights, mode, colourByDomain, reportColourSettled]);
 
   // ---- selection marker --------------------------------------------------------
   useEffect(() => {
     const s = s3.current;
     if (!s) return;
-    const trajectoryMode = mode === "trajectory";
-    const mesh = trajectoryMode ? s.nodes : s.points;
-    const list = trajectoryMode ? highlightsRef.current : papersRef.current;
-    const i = selectedWid == null ? -1 : list.findIndex((p) => p.wid === selectedWid);
-    if (i < 0 || !mesh) {
-      s.halo.visible = false;
-    } else {
-      const m = new THREE.Matrix4();
-      mesh.getMatrixAt(i, m);
-      const pos = new THREE.Vector3();
-      const scl = new THREE.Vector3();
-      m.decompose(pos, new THREE.Quaternion(), scl);
-      s.halo.position.copy(pos);
-      s.halo.scale.setScalar(scl.y * 1.35); // paper icons are tall quads: scale.y is the height
-      s.halo.visible = true;
-    }
-    s.syncView(); // re-emit the callout anchor for the new selection
-    s.render();
-  }, [selectedWid, mode, highlights, papers, yearMin, yearMax, sizeBy, ghost, space, frame]);
-
-  // ---- hover from the researcher panel -----------------------------------------
-  useEffect(() => {
-    const s = s3.current;
-    if (!s) return;
-    s.hoverWid = hoverWid;
     s.syncView();
     s.render();
-  }, [hoverWid]);
+  }, [selectedWid, selectedBranch, hoveredYear, hoveredWid, mode, highlights, papers, yearMin, yearMax, sizeBy, ghost, space, frame]);
 
   return <div className="paper-cube" ref={hostRef} />;
 }

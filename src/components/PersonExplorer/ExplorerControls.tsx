@@ -6,15 +6,15 @@ interface ExplorerControlsProps {
   mode: CubeMode;
   onMode: (m: CubeMode) => void;
   /** Tint the papers by domain (on) or show them in plain grey (off). */
-  domainColour: boolean;
-  onDomainColour: (on: boolean) => void;
+  colourByDomain: boolean;
+  onColourByDomain: (on: boolean) => void;
 }
 
 /**
  * The explorer's settings: a preferences button that opens a small panel with two checkboxes, "Colour by
  * domain" and "Show trajectory". It closes on a click elsewhere, on Escape and on resize.
  */
-export default function ExplorerControls({ mode, onMode, domainColour, onDomainColour }: ExplorerControlsProps) {
+export default function ExplorerControls({ mode, onMode, colourByDomain, onColourByDomain }: ExplorerControlsProps) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -66,15 +66,16 @@ export default function ExplorerControls({ mode, onMode, domainColour, onDomainC
         <label className="pe-settings-check">
           <input
             type="checkbox"
-            aria-describedby={domainColour ? "pe-domain-legend" : undefined}
-            checked={domainColour}
-            onChange={(e) => onDomainColour(e.target.checked)}
+            aria-describedby={colourByDomain ? "pe-domain-legend" : undefined}
+            checked={colourByDomain}
+            onChange={(e) => onColourByDomain(e.target.checked)}
           />
           Colour by domain
         </label>
         <label className="pe-settings-check">
           <input
             type="checkbox"
+            aria-describedby="pe-view-description"
             checked={mode === "trajectory"}
             onChange={(e) => onMode(e.target.checked ? "trajectory" : "papers")}
           />
