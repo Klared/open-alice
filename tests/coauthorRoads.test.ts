@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
-import { laneRoutes, layoutRoadNetwork, samePointPairs, windowedPairs, withFlows, type CoauthorLinks, type RoadNode } from "../src/lib/coauthorRoads.ts";
+import { laneRoutes, layoutRoadNetwork, roadNetwork, samePointPairs, windowedPairs, withFlows, type CoauthorLinks, type RoadNode } from "../src/lib/coauthorRoads.ts";
 import { UNI_GEO } from "../src/lib/uniGeo.ts";
 
 const DATA = new URL("../public/data/", import.meta.url);
@@ -67,4 +67,15 @@ test("a period changes the counts and never moves a road", () => {
     assert.equal(path, paths.get(`${pair.a}|${pair.b}`));
     assert.equal(pair, counts.get(`${pair.a}|${pair.b}`));
   }
+});
+
+test("the network is laid out once per map, and again when the map or its pairs differ", () => {
+  const nodes: RoadNode[] = [{ id: "a", x: 0, y: 0 }, { id: "b", x: 200, y: 0 }, { id: "c", x: 100, y: 150 }];
+  const pair = (a: string, b: string, papers: number) => ({ a, b, papers, domains: { sensing: papers, communication: 0, computing: 0 } });
+  const pairs = [pair("a", "b", 5), pair("b", "c", 2)];
+  const first = roadNetwork(nodes, pairs);
+  assert.deepEqual(first, layoutRoadNetwork(nodes, pairs));
+  assert.equal(roadNetwork(nodes.map((n) => ({ ...n })), pairs.map((p) => ({ ...p }))), first);
+  assert.notEqual(roadNetwork(nodes.map((n) => ({ ...n, x: n.x + 10 })), pairs), first);
+  assert.equal(roadNetwork(nodes, pairs.slice(0, 1)).routes.length, 1);
 });

@@ -110,6 +110,8 @@ const MARGIN_Y = 60;
 // Zooming between the Nordics and a country: how long the whole choreography takes. It is handed to the
 // stylesheet as --geo-ms, so GeoView.css follows it.
 const GEO_ZOOM_MS = 1200;
+type Outlines = Record<string, string | undefined>;
+const outlineCache = new Map<string, Outlines>();
 
 /** A Mercator fit as plain numbers: screen = translate + scale * unitProjection(point). */
 interface ViewXform {
@@ -582,8 +584,14 @@ export default function GeoView({ people, paperCounts, allPeople, allPaperCounts
   // Outlines come from the detailed maps once they are in (the coarse ones until then). The path strings
   // are worked out once per fit, not on every render, since the detailed shapes are large.
   const outlinePaths = useMemo(() => {
+    // Kept per map: the fit depends on the scope alone, and redrawing them would stall the start of every zoom.
+    const key = `${countryScope ?? "all"}:${hiGeo ? "detailed" : "coarse"}`;
+    const known = outlineCache.get(key);
+    if (known) return known;
     const ccs = countryScope ? [countryScope] : COUNTRY_ORDER;
-    return Object.fromEntries(ccs.map((cc) => [cc, path((hiGeo?.[cc] ?? NORDICS_GEO[cc]) as never) ?? undefined])) as Record<string, string | undefined>;
+    const outlines: Outlines = Object.fromEntries(ccs.map((cc) => [cc, path((hiGeo?.[cc] ?? NORDICS_GEO[cc]) as never) ?? undefined]));
+    outlineCache.set(key, outlines);
+    return outlines;
   }, [path, hiGeo, countryScope]);
   const countryCentre = useMemo(
     () => (countryScope ? projection(geoCentroid(NORDICS_GEO[countryScope] as never)) : null),

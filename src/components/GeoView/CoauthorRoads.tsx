@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { laneRoutes, layoutRoadNetwork, roadPath, withFlows, type PairFlow, type RoadNode } from "../../lib/coauthorRoads";
+import { laneRoutes, roadNetwork, roadPath, withFlows, type PairFlow, type RoadNode } from "../../lib/coauthorRoads";
 import { DOMAIN_COLORS_VIVID } from "../../lib/ternary";
 import type { DomainShares } from "../../types";
 import { fmtInt } from "../../lib/format";
@@ -97,7 +97,7 @@ export default function CoauthorRoads({
   /** At most this many collaborations are pulled out, largest first. */
   maxLanes?: number;
 }) {
-  const network = useMemo(() => layoutRoadNetwork(nodes, allPairs), [nodes, allPairs]);
+  const network = useMemo(() => roadNetwork(nodes, allPairs), [nodes, allPairs]);
   const layout = useMemo(() => withFlows(network, pairs), [network, pairs]);
   const weight = (f: PairFlow) => (domain ? f.domains[domain] : f.papers);
 

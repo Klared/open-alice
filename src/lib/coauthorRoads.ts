@@ -257,6 +257,20 @@ export function layoutRoadNetwork(nodes: RoadNode[], pairs: PairFlow[]): RoadLay
   return { chains: rawChains.map((c) => chaikin(c, SMOOTHING)), routes };
 }
 
+const networks = new Map<string, RoadLayout>();
+
+/**
+ * `layoutRoadNetwork`, worked out once per map. A zoom mounts the leaving map
+ * anew and projects the arriving one again, which would otherwise repeat the
+ * same layout just as the animation starts.
+ */
+export function roadNetwork(nodes: RoadNode[], pairs: PairFlow[]): RoadLayout {
+  const key = JSON.stringify([nodes.map((n) => [n.id, n.x, n.y]), pairs.map((p) => [p.a, p.b, p.papers])]);
+  let network = networks.get(key);
+  if (!network) networks.set(key, (network = layoutRoadNetwork(nodes, pairs)));
+  return network;
+}
+
 /** The same roads carrying other counts of the same pairs; a pair without any leaves the network. */
 export function withFlows(layout: RoadLayout, pairs: PairFlow[]): RoadLayout {
   const flows = new Map(pairs.map((p) => [`${p.a}|${p.b}`, p]));

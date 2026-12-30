@@ -488,8 +488,8 @@
 }
 
 /* nothing is hoverable or clickable while a transition runs (nodes move under a resting cursor otherwise) */
-.geo-svg[data-dir] .geo-scene-in,
-.geo-svg[data-dir] .geo-scene-in * {
+.geo-svg[data-dir] .geo-scene,
+.geo-svg[data-dir] .geo-scene * {
   pointer-events: none !important;
 }
 
@@ -1017,13 +1017,26 @@
   }
 }
 
-/* Roads would scale with the zoom and look oversized, so they sit the zoom out: the leaving scene's
-   roads are gone before the camera moves much, and the arriving scene's roads fade in as it lands (finishing within the zoom, before the classes go). */
-.geo-svg[data-dir] .geo-scene-out .geo-roads {
-  animation: geo-fade-out calc(var(--geo-ms, 1200ms) * 0.12) ease both;
+/* Roads and their dots would scale with the zoom and look oversized, so they sit the zoom out: the leaving
+   scene's are gone before the camera moves much, and the arriving scene's fade in as it lands (finishing within
+   the zoom, before the classes go). Hidden, not just clear, so they are neither painted nor focusable meanwhile. */
+.geo-svg[data-dir] .geo-scene-out :is(.geo-roads, .geo-road-stops) {
+  animation: geo-road-leave calc(var(--geo-ms, 1200ms) * 0.12) ease both;
 }
-.geo-svg[data-dir] .geo-scene-in .geo-roads {
-  animation: geo-fade-in calc(var(--geo-ms, 1200ms) * 0.22) ease calc(var(--geo-ms, 1200ms) * 0.78) both;
+.geo-svg[data-dir] .geo-scene-in :is(.geo-roads, .geo-road-stops) {
+  animation: geo-road-arrive calc(var(--geo-ms, 1200ms) * 0.22) ease calc(var(--geo-ms, 1200ms) * 0.78) both;
+}
+@keyframes geo-road-leave {
+  to {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+@keyframes geo-road-arrive {
+  from {
+    opacity: 0;
+    visibility: hidden;
+  }
 }
 
 /* Overview: a dot on every university. Only the dots take the pointer: the land below stays clickable. */
@@ -1051,9 +1064,6 @@
   left: 44px;
   top: 104px;
   width: min(280px, calc(100vw - 88px));
-}
-.geo-scene-out .geo-road-stop .hit {
-  pointer-events: none;
 }
 @media (prefers-reduced-motion: reduce) {
   .geo-roads-base,
